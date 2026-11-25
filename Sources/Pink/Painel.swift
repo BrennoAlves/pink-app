@@ -347,8 +347,21 @@ struct BotaoPink: View {
 struct ListaInicio: View {
     @ObservedObject var m = PainelModelo.shared
     @ObservedObject var estado = Estado.shared
+    @ObservedObject var radar = Radar.shared
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
+            if !radar.aniversarios.isEmpty || radar.futebol != nil {
+                Titulo(t: "Radar")
+                ForEach(radar.aniversarios) { a in
+                    Linha(letra: "A", titulo: "Aniversário de \(a.nome)", sub: a.quando, atencao: a.faltam <= 1)
+                        .onTapGesture { m.escolher(.ficha); m.texto = "aniversário de \(a.nome)"; m.enviar() }
+                }
+                if let f = radar.futebol {
+                    Linha(letra: "C", titulo: f.zoeira, sub: [f.ultimo, f.proximo.isEmpty ? "" : "próximo \(f.proximo)"].filter { !$0.isEmpty }.joined(separator: " · "),
+                          atencao: f.resultado == "derrota")
+                }
+                Spacer().frame(height: 6)
+            }
             Titulo(t: "Ações")
             ForEach(Modo.allCases) { modo in
                 Linha(letra: modo.letra, titulo: modo.nome, sub: modo.sub, atalho: "⌘\(modo.rawValue + 1)",

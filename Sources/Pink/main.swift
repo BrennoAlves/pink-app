@@ -24,18 +24,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         a.instalar()
 
         Estado.shared.atualizarPendencias()
+        Radar.shared.atualizar()
+        // aberto à mão mostra a barra; subindo sozinho com o Mac fica só o ícone
+        if !AppDelegate.abertoNoLogin(notification) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { Painel.shared.mostrar() }
+        }
         // o macOS só lista o Pink em Microfone depois que ele pede; pede logo ao abrir
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { Permissoes.shared.pedirSeNuncaPediu() }
         relogio = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { _ in
-            Task { @MainActor in Estado.shared.atualizarPendencias() }
+            Task { @MainActor in Estado.shared.atualizarPendencias(); Radar.shared.atualizar() }
         }
         NotificationCenter.default.addObserver(forName: .pendenciasMudaram, object: nil, queue: .main) { _ in
             Task { @MainActor in Estado.shared.atualizarPendencias() }
         }
     }
 
+    /// Abrir o Pink de novo (Spotlight, Launchpad, Finder) com ele já rodando mostra a barra de comando.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        Painel.shared.mostrar()
+        return false
+    }
+
     func applicationDidBecomeActive(_ notification: Notification) {
         Permissoes.shared.atualizar()
+    }
+
+    static func abertoNoLogin(_ n: Notification) -> Bool {
+        if let e = NSAppleEventManager.shared().currentAppleEvent,
+           e.eventID == kAEOpenApplication,
+           e.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem { return true }
+        return false
     }
 
     func abrirPreferencias() {

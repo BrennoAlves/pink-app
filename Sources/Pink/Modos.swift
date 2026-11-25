@@ -175,6 +175,7 @@ enum Prompts {
         \(q)
 
         Procure no cérebro e responda em até 6 frases curtas, em texto corrido, direto ao ponto.
+        Se é sobre uma pessoa, leia a nota dela inteira, seção Comigo primeiro, e responda como quem conhece ela e conhece o Brenno.
         \(Resposta.pedidoFontes)
         """
     }
@@ -228,9 +229,9 @@ enum Prompts {
         let semana = Hoje.formatar(Date().addingTimeInterval(-7 * 86400))
         return """
         O Brenno vai ter isto: \(q)
-        Monte a ficha da pessoa ou assunto principal. Use quem, ler_nota, ligadas e abertas.
+        Monte a ficha da pessoa ou assunto principal. Use quem, ler_nota (seção Comigo primeiro), ligadas e abertas.
         Quatro blocos curtos
-        quem, 1 ou 2 frases sobre quem é
+        quem, 2 ou 3 frases sobre quem ela é pro Brenno, como está a relação agora e como falar com ela hoje
         aberto, pendências abertas com ela e o próximo passo de cada
         mudou, o que mudou desde \(semana)
         pauta, 3 a 5 itens pra levar
@@ -242,7 +243,8 @@ enum Prompts {
         """
         Escreva um rascunho de mensagem do Brenno cobrando \(p.com.isEmpty ? "a pessoa" : p.com) sobre a pendência "\(p.titulo)".
         \(p.proximo.isEmpty ? "" : "Próximo passo combinado \(p.proximo).")
-        Até 3 frases, informal e educado, pronto pra colar no WhatsApp. Pode olhar a nota da pendência pra contexto.
+        Leia a nota da pessoa, seção Comigo, e escreva do jeito que o Brenno fala com ela (apelido, tom, intimidade) e levando em conta o clima de agora.
+        Nunca use nada de "Só entre nós". Até 3 frases, pronto pra colar no WhatsApp. Pode olhar a nota da pendência pra contexto.
         Devolva só a mensagem.
         """
     }
