@@ -374,6 +374,18 @@ struct Sugestao: Identifiable, Equatable {
             }
             let partes = corpo.components(separatedBy: " · ").map { $0.trimmingCharacters(in: .whitespaces) }
             var com = "", proximo = "", cobrar = "", origem = ""
+            if partes.count == 1, let fim = corpo.range(of: "**", options: .backwards) {
+                var resto = String(corpo[fim.upperBound...])
+                if let r = resto.range(of: #"\(([^()]+)\)\s*$"#, options: .regularExpression) {
+                    origem = resto[r].trimmingCharacters(in: CharacterSet(charactersIn: "() \n"))
+                    resto.removeSubrange(r)
+                }
+                if let r = resto.range(of: #"\bCom ([^.]+)\."#, options: .regularExpression) {
+                    com = String(resto[r].dropFirst(4).dropLast())
+                    resto.removeSubrange(r)
+                }
+                proximo = resto.trimmingCharacters(in: CharacterSet(charactersIn: " .,;:")).replacingOccurrences(of: "  ", with: " ")
+            }
             for p in partes.dropFirst() {
                 if p.hasPrefix("com ") { com = String(p.dropFirst(4)) }
                 else if p.hasPrefix("cobrar ") { cobrar = String(p.dropFirst(7)) }

@@ -203,9 +203,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let nomes = [0: "naoPedido", 1: "restrito", 2: "negado", 3: "liberado"]
             let txt = "microfone \(nomes[st.rawValue] ?? "\(st.rawValue)")\nbundle \(Bundle.main.bundlePath)\n"
             try? txt.write(to: AppDelegate.saidaDeTeste(q["saida"], padrao: "diagnostico.txt"), atomically: true, encoding: .utf8)
+        case "janela":
+            // abre uma tela da janela do app (pra fotografar)
+            JanelaApp.shared.mostrar(Secao(rawValue: q["secao"] ?? "hoje"), gravacao: q["gravacao"], pessoa: q["pessoa"])
         case "foto":
-            let alvo: NSWindow? = q["janela"] == "ilha" ? Ilha.shared.janela : Painel.shared.janela
-            if let v = alvo?.contentView { foto(v, AppDelegate.saidaDeTeste(q["saida"], padrao: "foto.png")) }
+            let alvo: NSWindow? = q["janela"] == "ilha" ? Ilha.shared.janela : (q["janela"] == "app" ? JanelaApp.shared.janela : Painel.shared.janela)
+            if q["janela"] == "app", let w = alvo {
+                fotoJanela(w, AppDelegate.saidaDeTeste(q["saida"], padrao: "foto.png"))
+            } else if let v = alvo?.contentView { foto(v, AppDelegate.saidaDeTeste(q["saida"], padrao: "foto.png")) }
         default:
             Painel.shared.mostrar()
         }
@@ -224,6 +229,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let pasta = URL(fileURLWithPath: Prefs.shared.audios).standardizedFileURL.resolvingSymlinksInPath().path + "/"
         let url = URL(fileURLWithPath: caminho).standardizedFileURL.resolvingSymlinksInPath()
         return url.path.hasPrefix(pasta) ? url : nil
+    }
+
+    /// Foto da própria janela pelo servidor de janelas (pega tudo que está na tela, inclusive ScrollView).
+    /// Janela do próprio app não precisa de permissão de gravação de tela.
+    private func fotoJanela(_ w: NSWindow, _ destino: URL) {
+        typealias Fn = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+        guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else { return }
+        let f = unsafeBitCast(sym, to: Fn.self)
+        guard let img = f(.null, 1 << 3, UInt32(w.windowNumber), (1 << 0) | (1 << 3))?.takeRetainedValue() else { return }
+        try? NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])?.write(to: destino)
     }
 
     private func foto(_ v: NSView, _ destino: URL) {

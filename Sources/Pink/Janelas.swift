@@ -304,9 +304,10 @@ struct Acessorios: View {
                     Chapeu().fill(LinearGradient(colors: [Tema.rosa, Color(hex: 0xf2c14e)], startPoint: .top, endPoint: .bottom))
                         .frame(width: 30 * s, height: 38 * s).position(x: 124 * s, y: 36 * s)
                 case .fuxiqueiro:
-                    RoundedRectangle(cornerRadius: 2).fill(Color.white).frame(width: 22 * s, height: 16 * s)
-                        .overlay(RoundedRectangle(cornerRadius: 2).stroke(Color(hex: 0xcbbfb8)))
-                        .rotationEffect(.degrees(-12)).position(x: 206 * s, y: 112 * s)
+                    // tem novidade: um "!" rosa em cima da cabeça
+                    Text("!").font(.system(size: 20 * s, weight: .heavy, design: .rounded)).foregroundStyle(.white)
+                        .frame(width: 28 * s, height: 28 * s).background(Circle().fill(Tema.rosa))
+                        .position(x: 176 * s, y: 44 * s)
                 case .atolado:
                     VStack(spacing: 1.5 * s) {
                         ForEach(0..<min(8, max(3, pilha / 8)), id: \.self) { i in

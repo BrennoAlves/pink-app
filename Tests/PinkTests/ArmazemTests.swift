@@ -134,3 +134,36 @@ final class ArmazemTests: XCTestCase {
         XCTAssertTrue(p.contains("parcelas"))
     }
 }
+
+final class JanelaTests: XCTestCase {
+    func testSugestaoEmFrases() {
+        let md = "1. **Responder o pedido de prazo da Karine** (permutas passadas, de 20/11 pra 11/12). Com Karine Dias. O pedido vence 27/11. (Acme Tarefas)"
+        let s = Sugestao.ler(md, arquivo: "f")
+        XCTAssertEqual(s.count, 1)
+        XCTAssertEqual(s[0].titulo, "Responder o pedido de prazo da Karine")
+        XCTAssertEqual(s[0].com, "Karine Dias")
+        XCTAssertEqual(s[0].origem, "Acme Tarefas")
+        XCTAssertTrue(s[0].proximo.contains("O pedido vence 27/11"))
+    }
+
+    func testPlacar() {
+        let p = Placar("Corinthians 4 x 0 Botafogo, 18/11, Brasileirão")
+        XCTAssertEqual(p?.casa, "Corinthians")
+        XCTAssertEqual(p?.fora, "Botafogo")
+        XCTAssertEqual(p?.golsCasa, 4)
+        XCTAssertEqual(p?.golsFora, 0)
+        XCTAssertEqual(p?.resto, "18/11, Brasileirão")
+        XCTAssertNil(Placar("ainda não jogou"))
+    }
+
+    func testSecoesDaNota() {
+        let s = secoesDaNota("# x\n\n## Resumo\num\ndois\n\n## Decisões\n- a\n")
+        XCTAssertEqual(s.map(\.titulo), ["Resumo", "Decisões"])
+        XCTAssertEqual(s[0].texto, "um\ndois")
+    }
+
+    func testDataPorExtensoSoPrimeiraMaiuscula() {
+        let d = Gravacao.dataDoNome("2026-11-25-11-01-reuniao")!
+        XCTAssertEqual(dataPorExtenso(d), "Quarta-feira, 25 de novembro")
+    }
+}

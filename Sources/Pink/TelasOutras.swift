@@ -11,6 +11,8 @@ struct CaixaVista: View {
     @State private var quarentena: [String] = []
     @State private var confirmar = ""
     @State private var aviso = ""
+    @State private var sobre: String?
+    @Environment(\.colorScheme) var esquema
 
     var arquivosSugestao: [URL] {
         let d = URL(fileURLWithPath: Prefs.shared.cofre).appendingPathComponent("_sistema/dados")
@@ -19,69 +21,96 @@ struct CaixaVista: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                Cabecalho(titulo: "Caixa de revisão", sub: "Nada daqui foi pro cérebro ainda. Aprovar grava, descartar some.")
-                if !aviso.isEmpty { Text(aviso).font(.system(size: 12)).foregroundStyle(Tema.rosa) }
+            VStack(alignment: .leading, spacing: 22) {
+                Cabecalho(titulo: "Caixa de revisão", sub: "Nada daqui entrou no cérebro ainda. Você aprova, eu guardo.")
+                if !aviso.isEmpty {
+                    Text(aviso).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Tema.rosa)
+                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Tema.rosa.opacity(0.12)))
+                }
+                if reunioes.esperando.isEmpty && revisoes.isEmpty && sugestoes.isEmpty && quarentena.isEmpty {
+                    Vazio(frase: "Mesa limpa. Nem um papelzinho.", sub: "Quando eu separar alguma coisa pra você aprovar, aparece aqui.").frame(height: 300)
+                }
 
-                Cartao(titulo: "Revisões esperando (\(reunioes.esperando.count + revisoes.count))", icone: "checklist") {
-                    if reunioes.esperando.isEmpty && revisoes.isEmpty { Text("Nenhuma.").foregroundStyle(.secondary) }
-                    ForEach(reunioes.esperando) { g in
-                        HStack {
-                            Image(systemName: g.ehReuniao ? "person.3" : "mic")
-                            Text(g.nomeVisivel).lineLimit(1)
-                            Spacer()
-                            Text(Hoje.formatar(g.criada, "dd/MM")).font(.system(size: 11)).foregroundStyle(.secondary)
-                            Button("Revisar") { JanelaApp.shared.mostrar(.reunioes, gravacao: g.base) }
+                if !(reunioes.esperando.isEmpty && revisoes.isEmpty) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Rotulo(t: "Pra revisar", n: reunioes.esperando.count + revisoes.count).padding(.leading, 8)
+                        ForEach(reunioes.esperando) { g in
+                            Button { JanelaApp.shared.mostrar(.reunioes, gravacao: g.base) } label: {
+                                Linha(letra: g.ehReuniao ? "R" : "V", titulo: g.nomeVisivel,
+                                      sub: (g.ehReuniao ? "ata de reunião" : "nota de voz") + ", " + Hoje.formatar(g.criada, "dd/MM HH:mm"), atalho: "revisar", atencao: true)
+                            }.buttonStyle(.plain)
                         }
-                    }
-                    ForEach(revisoes) { s in
-                        HStack {
-                            Image(systemName: "square.and.pencil")
-                            Text(s.titulo).lineLimit(1)
-                            Spacer()
-                            Text(Hoje.formatar(s.criada, "dd/MM")).font(.system(size: 11)).foregroundStyle(.secondary)
-                            Button("Revisar") { Painel.shared.mostrar(Modo(rawValue: s.modo) ?? .anotar) }
+                        ForEach(revisoes) { s in
+                            Button { Painel.shared.mostrar(Modo(rawValue: s.modo) ?? .anotar) } label: {
+                                Linha(letra: "A", titulo: s.titulo, sub: Hoje.formatar(s.criada, "dd/MM HH:mm"), atalho: "revisar", atencao: true)
+                            }.buttonStyle(.plain)
                         }
                     }
                 }
 
-                Cartao(titulo: "Pendências sugeridas pelas varreduras (\(sugestoes.count))", icone: "lightbulb") {
-                    if sugestoes.isEmpty { Text("Nenhuma sugestão aberta.").foregroundStyle(.secondary) }
-                    ForEach(sugestoes) { s in
-                        HStack(alignment: .top, spacing: 8) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(s.titulo).font(.system(size: 13, weight: .medium))
-                                Text([s.com.isEmpty ? "" : "com \(s.com)", s.proximo, s.cobrar.isEmpty ? "" : "cobrar \(s.cobrar)", s.origem]
-                                        .filter { !$0.isEmpty }.joined(separator: " · "))
-                                    .font(.system(size: 11)).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Button("Virar pendência") { aprovar(s) }
-                            Button("Descartar") { descartar(s) }
-                        }
-                        Divider()
+                if !sugestoes.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Rotulo(t: "Pendências que eu farejei por aí", n: sugestoes.count).padding(.leading, 8)
+                        ForEach(sugestoes) { s in linhaSugestao(s) }
                     }
                 }
 
-                Cartao(titulo: "Pessoas em quarentena (\(quarentena.count))", icone: "person.badge.clock") {
-                    Text("Criadas por importador. Promover põe no gráfico; descartar tira do cofre e bloqueia o nome.")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                    ForEach(quarentena, id: \.self) { n in
-                        HStack {
-                            Button(n) { JanelaApp.shared.mostrar(.pessoas, pessoa: n) }.buttonStyle(.link)
-                            Spacer()
-                            Button("Promover") { comando(["promover", n], "\(n) promovida.") }
-                            Button(confirmar == n ? "Confirmar?" : "Descartar") {
-                                if confirmar == n { confirmar = ""; comando(["descartar", n, "descartada na caixa de revisão do Pink"], "\(n) descartada.") }
-                                else { confirmar = n }
-                            }
-                        }
+                if !quarentena.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Rotulo(t: "Gente nova, de quarentena", n: quarentena.count).padding(.leading, 8)
+                        Text("Apareceram nas varreduras. Promover põe no cérebro; descartar tira e bloqueia o nome.")
+                            .font(.system(size: 11.5)).foregroundStyle(.secondary).padding(.leading, 8).padding(.bottom, 2)
+                        ForEach(quarentena, id: \.self) { n in linhaQuarentena(n) }
                     }
                 }
             }
-            .padding(24)
+            .padding(.horizontal, 30).padding(.top, 44).padding(.bottom, 30)
         }
         .onAppear(perform: carregar)
+    }
+
+    func linhaSugestao(_ s: Sugestao) -> some View {
+        HStack(spacing: 11) {
+            Inicial(nome: s.com.isEmpty ? s.titulo : s.com)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(s.titulo).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Tema.tinta(esquema)).lineLimit(1)
+                Text([s.com, s.proximo, s.cobrar.isEmpty ? "" : "cobrar \(s.cobrar)"].filter { !$0.isEmpty }.joined(separator: "  ·  "))
+                    .font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if sobre == s.id {
+                BotaoPink(titulo: "Descartar") { descartar(s) }
+                BotaoPink(titulo: "Virar pendência", primario: true) { aprovar(s) }
+            } else if !s.origem.isEmpty {
+                Text(s.origem).font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(sobre == s.id ? Tema.sutil(esquema) : .clear))
+        .contentShape(Rectangle())
+        .onHover { h in sobre = h ? s.id : (sobre == s.id ? nil : sobre) }
+        .help([s.titulo, s.proximo].joined(separator: "\n"))
+    }
+
+    func linhaQuarentena(_ n: String) -> some View {
+        HStack(spacing: 11) {
+            Inicial(nome: n)
+            Button(n) { JanelaApp.shared.mostrar(.pessoas, pessoa: n) }
+                .buttonStyle(.plain).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Tema.tinta(esquema))
+            Spacer(minLength: 8)
+            if sobre == "q:" + n || confirmar == n {
+                BotaoPink(titulo: confirmar == n ? "Descartar mesmo?" : "Descartar") {
+                    if confirmar == n { confirmar = ""; comando(["descartar", n, "descartada na caixa de revisão do Pink"], "\(n) descartada.") }
+                    else { confirmar = n }
+                }
+                BotaoPink(titulo: "Promover", primario: true) { comando(["promover", n], "\(n) promovida.") }
+            }
+        }
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(sobre == "q:" + n ? Tema.sutil(esquema) : .clear))
+        .contentShape(Rectangle())
+        .onHover { h in sobre = h ? "q:" + n : (sobre == "q:" + n ? nil : sobre) }
     }
 
     func carregar() {
@@ -132,73 +161,98 @@ struct ConversaVista: View {
     @ObservedObject var prefs = Prefs.shared
     @Environment(\.colorScheme) var esquema
 
+    static let ideias = ["O que eu tenho pra cobrar hoje?", "Como tá o clima com a Lúcia?", "O que ficou combinado com a Joana do Torre A 310?",
+                         "Quem faz aniversário esse mês?"]
+
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Cabecalho(titulo: "Conversa", sub: "Pergunta, pede, desabafa. Eu respondo pelo cérebro.")
+            HStack(alignment: .bottom) {
+                Cabecalho(titulo: "Conversa")
                 Spacer()
-                Toggle("Responder em voz", isOn: $prefs.falarRespostas).toggleStyle(.switch).controlSize(.small)
-                Button("Limpar") { c.limpar() }
+                Toggle("Responder em voz", isOn: $prefs.falarRespostas).toggleStyle(.switch).controlSize(.mini).font(.system(size: 11.5))
+                if !c.mensagens.isEmpty { BotaoPink(titulo: "Limpar") { c.limpar() } }
             }
-            .padding([.horizontal, .top], 22).padding(.bottom, 10)
+            .padding(.horizontal, 30).padding(.top, 44).padding(.bottom, 12)
 
-            ScrollViewReader { leitor in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 10) {
-                        if c.mensagens.isEmpty {
-                            Text("Tenta \"o que eu tenho pra cobrar do Paulo?\" ou \"como tá o clima com a Lúcia?\".")
-                                .font(.system(size: 13)).foregroundStyle(.secondary)
-                        }
-                        ForEach(c.mensagens) { m in bolha(m).id(m.id) }
-                        if c.pensando {
-                            bolha(Mensagem(deMim: false, texto: c.parcial.isEmpty ? "Tramando..." : c.parcial)).id("parcial")
+            if c.mensagens.isEmpty && !c.pensando {
+                VStack(alignment: .leading, spacing: 10) {
+                    Spacer()
+                    Text("Pergunta, pede ou desabafa. Eu respondo pelo que tá no cérebro.")
+                        .font(.system(size: 13)).foregroundStyle(.secondary)
+                    FlowLayout(espaco: 8) {
+                        ForEach(Self.ideias, id: \.self) { i in
+                            Button { c.enviar(i) } label: {
+                                Text(i).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Tema.tinta(esquema).opacity(0.85))
+                                    .padding(.horizontal, 12).padding(.vertical, 7)
+                                    .background(Capsule().fill(Tema.sutil(esquema)))
+                            }
+                            .buttonStyle(Apertar())
                         }
                     }
-                    .padding(.horizontal, 22)
+                    .frame(maxWidth: 620, alignment: .leading)
                 }
-                .onChange(of: c.mensagens.count) { _, _ in withAnimation { leitor.scrollTo(c.mensagens.last?.id, anchor: .bottom) } }
-                .onChange(of: c.parcial) { _, _ in leitor.scrollTo("parcial", anchor: .bottom) }
+                .padding(.horizontal, 30).padding(.bottom, 6)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            } else {
+                ScrollViewReader { leitor in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 12) {
+                            ForEach(c.mensagens) { m in bolha(m).id(m.id) }
+                            if c.pensando {
+                                bolha(Mensagem(deMim: false, texto: c.parcial.isEmpty ? "Tramando..." : c.parcial), pensando: true).id("parcial")
+                            }
+                        }
+                        .padding(.horizontal, 30).padding(.vertical, 8)
+                    }
+                    .onChange(of: c.mensagens.count) { _, _ in withAnimation { leitor.scrollTo(c.mensagens.last?.id, anchor: .bottom) } }
+                    .onChange(of: c.parcial) { _, _ in leitor.scrollTo("parcial", anchor: .bottom) }
+                    .onAppear { leitor.scrollTo(c.mensagens.last?.id, anchor: .bottom) }
+                }
             }
 
-            if let e = c.erro { Text(e).font(.system(size: 12)).foregroundStyle(.red).padding(.horizontal, 22) }
+            if let e = c.erro { Text(e).font(.system(size: 12)).foregroundStyle(Tema.rosa).padding(.horizontal, 30) }
 
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 BotaoFalar()
                 TextField("Fala comigo...", text: $c.texto, axis: .vertical)
-                    .textFieldStyle(.plain).font(.system(size: 14)).lineLimit(1...5)
+                    .textFieldStyle(.plain).font(.system(size: 15)).lineLimit(1...5)
                     .onSubmit { c.enviar() }
-                    .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(Tema.sutil(esquema)))
-                if c.pensando { Button("Parar") { c.cancelar() } }
-                else { Button("Enviar") { c.enviar() }.keyboardShortcut(.return, modifiers: .command).disabled(c.texto.isEmpty) }
+                if c.pensando { BotaoPink(titulo: "Parar") { c.cancelar() } }
+                else { BotaoPink(titulo: "Enviar", primario: !c.texto.isEmpty) { c.enviar() }.disabled(c.texto.isEmpty).opacity(c.texto.isEmpty ? 0.5 : 1) }
             }
-            .padding(16)
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Tema.sutil(esquema)))
+            .padding(.horizontal, 30).padding(.top, 8).padding(.bottom, 22)
         }
     }
 
-    func bolha(_ m: Mensagem) -> some View {
-        HStack {
-            if m.deMim { Spacer(minLength: 80) }
+    func bolha(_ m: Mensagem, pensando: Bool = false) -> some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            if m.deMim { Spacer(minLength: 90) }
+            else { PinkDesenho(fase: pensando ? .pensando : .parado, animado: pensando).frame(width: 34, height: 31) }
             VStack(alignment: .leading, spacing: 6) {
-                textoMD(m.texto).font(.system(size: 14)).textSelection(.enabled)
+                textoMD(m.texto).font(.system(size: 14)).lineSpacing(2.5).textSelection(.enabled)
+                    .foregroundStyle(Tema.tinta(esquema).opacity(pensando ? 0.7 : 1))
                 if !m.deMim && !m.notas.isEmpty {
                     FlowLayout(espaco: 6) {
                         ForEach(m.notas, id: \.self) { n in
-                            Button(n) { PainelModelo.shared.abrirNota(n) }.buttonStyle(.link).font(.system(size: 11))
+                            Button { if ehPessoa(n) { JanelaApp.shared.mostrar(.pessoas, pessoa: n) } else { PainelModelo.shared.abrirNota(n) } } label: {
+                                Chip(texto: n, cor: Tema.rosa)
+                            }.buttonStyle(.plain)
                         }
                     }
                 }
-                if !m.deMim && c.mensagens.contains(m) {
-                    HStack(spacing: 10) {
-                        Button("Guardar no cérebro") { c.guardar(m) }.buttonStyle(.link)
-                        Button("Ouvir") { c.falar(m.texto) }.buttonStyle(.link)
+                if !m.deMim && !pensando {
+                    HStack(spacing: 12) {
+                        Button("Guardar no cérebro") { c.guardar(m) }
+                        Button("Ouvir") { c.falar(m.texto) }
                     }
-                    .font(.system(size: 11))
+                    .buttonStyle(LinkPink()).font(.system(size: 11.5, weight: .medium))
                 }
             }
-            .padding(12)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(m.deMim ? Tema.rosa.opacity(0.16) : Tema.sutil(esquema)))
-            if !m.deMim { Spacer(minLength: 80) }
+            .padding(.horizontal, 13).padding(.vertical, 10)
+            .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(m.deMim ? Tema.rosa.opacity(0.2) : Tema.sutil(esquema)))
+            if !m.deMim { Spacer(minLength: 90) }
         }
     }
 }
@@ -208,9 +262,10 @@ struct BotaoFalar: View {
     @ObservedObject var c = Conversa.shared
     @State private var apertado = false
     var body: some View {
-        Image(systemName: c.ouvindo ? "waveform.circle.fill" : "mic.circle")
-            .font(.system(size: 26))
-            .foregroundStyle(c.ouvindo ? .red : Tema.rosa)
+        Image(systemName: c.ouvindo ? "waveform" : "mic.fill")
+            .font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+            .frame(width: 32, height: 32).background(Circle().fill(c.ouvindo ? Color.red : Tema.rosa))
+            .scaleEffect(c.ouvindo ? 1.12 : 1).animation(.easeOut(duration: 0.16), value: c.ouvindo)
             .help("Segura pra falar")
             .onLongPressGesture(minimumDuration: 0.15, maximumDistance: 40, pressing: { p in
                 if p && !apertado { apertado = true; c.comecarFala() }
@@ -226,37 +281,64 @@ struct PessoasVista: View {
     @State private var busca = ""
     @State private var todas: [String] = []
     @State private var sumidas: [(nome: String, dias: Int)] = []
+    @State private var conhecidas: [String] = []
+    @Environment(\.colorScheme) var esquema
 
     var filtradas: [String] {
         busca.isEmpty ? todas : todas.filter { $0.lowercased().contains(busca.lowercased()) }
     }
 
     var body: some View {
-        HSplitView {
-            VStack(alignment: .leading, spacing: 8) {
-                TextField("Procurar pessoa", text: $busca).textFieldStyle(.roundedBorder)
-                if busca.isEmpty && !sumidas.isEmpty {
-                    Text("FAZ TEMPO QUE VOCÊ NÃO FALA COM").font(.system(size: 10, weight: .semibold)).tracking(0.5).foregroundStyle(.secondary)
-                    ForEach(sumidas.prefix(6), id: \.nome) { s in
-                        Button { j.pessoa = s.nome } label: {
-                            HStack { Text(s.nome).lineLimit(1); Spacer(); Text("\(s.dias) dias").font(.system(size: 11)).foregroundStyle(.secondary) }
-                        }.buttonStyle(.plain)
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 10) {
+                Cabecalho(titulo: "Pessoas").padding(.leading, 4)
+                CampoBusca(dica: "Quem?", texto: $busca)
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 1) {
+                        if busca.isEmpty && !sumidas.isEmpty {
+                            Rotulo(t: "Faz tempo que você não fala com").padding(.leading, 8).padding(.top, 2).padding(.bottom, 2)
+                            ForEach(sumidas.prefix(5), id: \.nome) { x in linha(x.nome, extra: "\(x.dias) dias") }
+                        }
+                        if busca.isEmpty && !conhecidas.isEmpty {
+                            Rotulo(t: "Quem eu conheço bem", n: conhecidas.count).padding(.leading, 8).padding(.top, 10).padding(.bottom, 2)
+                            ForEach(conhecidas, id: \.self) { n in linha(n) }
+                        }
+                        if busca.isEmpty {
+                            Rotulo(t: "Todo mundo", n: todas.count).padding(.leading, 8).padding(.top, 10).padding(.bottom, 2)
+                        }
+                        ForEach(filtradas, id: \.self) { n in linha(n) }
+                        if filtradas.isEmpty { Text("Ninguém com esse nome no cérebro.").font(.system(size: 12)).foregroundStyle(.secondary).padding(8) }
                     }
-                    Divider()
                 }
-                List(filtradas, id: \.self, selection: $j.pessoa) { n in Text(n).tag(n) }
-                    .listStyle(.inset)
             }
-            .padding(12)
-            .frame(minWidth: 230, idealWidth: 260, maxWidth: 340)
+            .padding(.horizontal, 14).padding(.top, 44).padding(.bottom, 14)
+            .frame(width: 290)
+
+            Rectangle().fill(Tema.linha(esquema)).frame(width: 1)
 
             Group {
                 if let p = j.pessoa { PessoaVista(nome: p).id(p) }
-                else { Text("Escolha uma pessoa").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity) }
+                else { Vazio(frase: "Quem a gente vai estudar hoje?", sub: "Escolhe alguém aí do lado. Eu conto o que sei.") }
             }
-            .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .onAppear(perform: carregar)
+    }
+
+    func linha(_ n: String, extra: String = "") -> some View {
+        let sel = j.pessoa == n
+        return Button { j.pessoa = n } label: {
+            HStack(spacing: 10) {
+                Inicial(nome: n, destaque: sel)
+                Text(n).font(.system(size: 13, weight: sel ? .semibold : .medium)).foregroundStyle(Tema.tinta(esquema).opacity(sel ? 1 : 0.85)).lineLimit(1)
+                Spacer(minLength: 4)
+                if !extra.isEmpty { Text(extra).font(.system(size: 11)).foregroundStyle(.secondary) }
+            }
+            .padding(.horizontal, 8).padding(.vertical, 5)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(sel ? Tema.sutil(esquema) : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     func carregar() {
@@ -268,6 +350,11 @@ struct PessoasVista: View {
         }
         todas = Array(Set(nomes)).sorted { $0.localizedCompare($1) == .orderedAscending }
         sumidas = PessoasVista.faltaFalar()
+        let u = URL(fileURLWithPath: Prefs.shared.cofre).deletingLastPathComponent().appendingPathComponent("_indice/pessoas_sugestoes/_estado.json")
+        if let d = try? Data(contentsOf: u), let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+            let existentes = Set(todas)
+            conhecidas = j.keys.filter { existentes.contains($0) && $0 != "Brenno" }.sorted { $0.localizedCompare($1) == .orderedAscending }
+        }
     }
 
     /// Quem tinha conversa e sumiu há 21 dias ou mais (pela última mensagem lida nas varreduras).
@@ -293,69 +380,91 @@ struct PessoaVista: View {
     @State private var aniversario: String?
     @State private var pendencias: [Pendencia] = []
     @State private var verSegredo = false
+    @Environment(\.colorScheme) var esquema
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                Cabecalho(titulo: nome, sub: aniversario.map { "Aniversário \($0)" } ?? "")
+            VStack(alignment: .leading, spacing: 20) {
+                HStack(spacing: 14) {
+                    Inicial(nome: nome, destaque: true, lado: 52)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(nome).font(.system(size: 25, weight: .bold, design: .rounded)).foregroundStyle(Tema.tinta(esquema))
+                        HStack(spacing: 6) {
+                            if let a = aniversario { Chip(texto: "aniversário \(a)", cor: Tema.rosa) }
+                            if !pendencias.isEmpty { Chip(texto: "\(pendencias.count) em aberto", cor: .orange) }
+                            if caminho?.contains("/Provisórias/") == true { Chip(texto: "de quarentena") }
+                        }
+                    }
+                }
                 HStack(spacing: 8) {
                     BotaoPink(titulo: "Ficha antes de falar com \(primeiro)", primario: true) {
                         Painel.shared.mostrar(.ficha); PainelModelo.shared.texto = nome; PainelModelo.shared.montarFicha(nome)
                     }
                     BotaoPink(titulo: "Conversar sobre \(primeiro)") {
-                        JanelaApp.shared.mostrar(.conversa); Conversa.shared.enviar("Me fala da \(nome): como está a relação agora e o que eu preciso lembrar.")
+                        JanelaApp.shared.mostrar(.conversa); Conversa.shared.enviar("Me fala de \(nome): como está a relação agora e o que eu preciso lembrar.")
                     }
                     if let c = caminho { BotaoPink(titulo: "Abrir a nota") { NSWorkspace.shared.open(URL(fileURLWithPath: c)) } }
                 }
+
+                if let agora = secoes.first(where: { $0.titulo.lowercased().contains("agora") }) {
+                    // o clima de agora é o que mais importa: vai em destaque, na fala do Pink
+                    HStack(alignment: .top, spacing: 12) {
+                        PinkDesenho(fase: .parado, animado: false).frame(width: 44, height: 40)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Rotulo(t: "Como está agora")
+                            textoNota(agora.texto).font(.system(size: 13.5)).lineSpacing(3).textSelection(.enabled)
+                        }
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Tema.rosa.opacity(0.1)))
+                }
+
                 if !pendencias.isEmpty {
-                    Cartao(titulo: "Aberto com \(primeiro)", icone: "exclamationmark.bubble") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Rotulo(t: "Aberto com \(primeiro)", n: pendencias.count).padding(.leading, 8)
                         ForEach(pendencias) { p in
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(p.titulo).font(.system(size: 13, weight: .medium))
-                                if !p.proximo.isEmpty { Text(p.proximo).font(.system(size: 11)).foregroundStyle(.secondary) }
-                            }
+                            Button { Painel.shared.mostrar(.pendencias); PainelModelo.shared.texto = p.titulo; PainelModelo.shared.carregarPendencias() } label: {
+                                Linha(letra: "P", titulo: p.titulo, sub: p.proximo, atencao: true)
+                            }.buttonStyle(.plain)
                         }
                     }
                 }
                 if secoes.isEmpty && !resumo.isEmpty {
-                    Cartao(titulo: "Resumo", icone: "person") { textoMD(resumo).font(.system(size: 13)) }
+                    Cartao(titulo: "Resumo") { textoNota(resumo).font(.system(size: 13)).lineSpacing(3) }
                 }
                 if secoes.isEmpty && resumo.isEmpty {
-                    Text("Ainda não tem a seção Comigo. A leitura diária escreve quando tiver conversa suficiente.")
-                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text("Ainda não li o suficiente dessa pessoa. A leitura diária escreve quando tiver conversa.")
+                        .font(.system(size: 12.5)).foregroundStyle(.secondary)
                 }
-                ForEach(secoes, id: \.titulo) { s in
+                ForEach(secoes.filter { !$0.titulo.lowercased().contains("agora") }, id: \.titulo) { s in
                     if s.titulo.lowercased().contains("só entre nós") {
-                        Cartao(titulo: s.titulo, icone: "lock") {
-                            if verSegredo { textoMD(s.texto).font(.system(size: 13)).textSelection(.enabled) }
-                            else { Button("Mostrar (só pra você)") { verSegredo = true }.buttonStyle(.link) }
+                        Cartao(titulo: s.titulo) {
+                            if verSegredo { textoNota(s.texto).font(.system(size: 13)).lineSpacing(3).textSelection(.enabled) }
+                            else {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "lock.fill").foregroundStyle(Tema.rosa)
+                                    Text("Guardado a sete chaves.").font(.system(size: 13)).foregroundStyle(.secondary)
+                                    Spacer()
+                                    BotaoPink(titulo: "Mostrar") { verSegredo = true }
+                                }
+                            }
                         }
                     } else {
-                        Cartao(titulo: s.titulo, icone: icone(s.titulo)) {
-                            textoMD(s.texto).font(.system(size: 13)).textSelection(.enabled)
+                        Cartao(titulo: s.titulo) {
+                            textoNota(s.texto).font(.system(size: 13)).lineSpacing(3).textSelection(.enabled)
                         }
                     }
                 }
             }
-            .padding(22)
+            .padding(.horizontal, 28).padding(.top, 44).padding(.bottom, 28)
+            .frame(maxWidth: 780, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .task { await carregar() }
     }
 
     var primeiro: String { nome.split(separator: " ").first.map(String.init) ?? nome }
-
-    func icone(_ t: String) -> String {
-        let l = t.lowercased()
-        if l.contains("linha do tempo") { return "clock" }
-        if l.contains("agora") { return "thermometer.medium" }
-        if l.contains("falo") { return "text.bubble" }
-        if l.contains("gosta") { return "heart" }
-        if l.contains("data") { return "calendar" }
-        if l.contains("outros") { return "person.3" }
-        if l.contains("piada") { return "face.smiling" }
-        if l.contains("cuidado") { return "exclamationmark.triangle" }
-        return "person"
-    }
 
     func carregar() async {
         caminho = await Cerebro.real.caminho(daNota: nome)
@@ -395,41 +504,65 @@ struct HistoricoVista: View {
     @State private var leituras: [String] = []
     @State private var confirmar = ""
     @State private var aviso = ""
+    @State private var sobre: String?
+    @Environment(\.colorScheme) var esquema
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                Cabecalho(titulo: "Histórico", sub: "Tudo que o Pink gravou no cérebro, com desfazer.")
-                if !aviso.isEmpty { Text(aviso).font(.system(size: 12)).foregroundStyle(Tema.rosa) }
-                Cartao(titulo: "Gravado pelo Pink", icone: "square.and.arrow.down") {
-                    if registros.isEmpty { Text("Nada ainda.").foregroundStyle(.secondary) }
-                    ForEach(registros) { r in
-                        HStack(alignment: .top, spacing: 10) {
-                            Text(Hoje.formatar(r.quando, "dd/MM HH:mm")).font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary).frame(width: 74, alignment: .leading)
-                            Chip(texto: r.tipo, cor: r.tipo == "pendencia" ? Tema.rosa : .secondary)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(r.nota).font(.system(size: 12, weight: .semibold)).strikethrough(r.desfeito)
-                                Text(r.texto).font(.system(size: 12)).lineLimit(3).strikethrough(r.desfeito)
-                                Text(r.origem).font(.system(size: 10)).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            if !r.desfeito && ["fato", "pendencia", "ata", "status"].contains(r.tipo) {
-                                Button(confirmar == r.id ? "Confirmar?" : "Desfazer") {
-                                    if confirmar == r.id { confirmar = ""; desfazer(r) } else { confirmar = r.id }
-                                }.controlSize(.small)
-                            }
+            VStack(alignment: .leading, spacing: 22) {
+                Cabecalho(titulo: "Histórico", sub: "Tudo que eu gravei no cérebro por ordem sua. Dá pra desfazer.")
+                if !aviso.isEmpty {
+                    Text(aviso).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Tema.rosa)
+                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Tema.rosa.opacity(0.12)))
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Rotulo(t: "Gravado pelo Pink", n: registros.count).padding(.leading, 8)
+                    if registros.isEmpty {
+                        Text("Nada ainda. Quando você aprovar alguma coisa, fica registrado aqui.")
+                            .font(.system(size: 13)).foregroundStyle(.secondary).padding(.leading, 8).padding(.top, 2)
+                    }
+                    ForEach(registros) { r in linha(r) }
+                }
+                if !leituras.isEmpty {
+                    Cartao(titulo: "Leituras automáticas das pessoas") {
+                        ForEach(leituras.prefix(15), id: \.self) { l in
+                            Text(l).font(.system(size: 11.5)).foregroundStyle(Tema.tinta(esquema).opacity(0.75)).lineLimit(1)
                         }
-                        Divider()
                     }
                 }
-                Cartao(titulo: "Leituras automáticas (pessoas)", icone: "gearshape.2") {
-                    if leituras.isEmpty { Text("Nenhuma ainda.").foregroundStyle(.secondary) }
-                    ForEach(leituras, id: \.self) { l in Text(l).font(.system(size: 11, design: .monospaced)).lineLimit(1) }
-                }
             }
-            .padding(24)
+            .padding(.horizontal, 30).padding(.top, 44).padding(.bottom, 30)
+            .frame(maxWidth: 900, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .onAppear(perform: carregar)
+    }
+
+    func linha(_ r: Registro) -> some View {
+        let letra = ["fato": "F", "pendencia": "P", "ata": "A", "status": "S"][r.tipo] ?? "•"
+        let nome = ["fato": "fato", "pendencia": "pendência", "ata": "ata", "status": "pendência fechada"][r.tipo] ?? r.tipo
+        return HStack(spacing: 11) {
+            Quadradinho(letra: letra, destaque: r.tipo == "pendencia" && !r.desfeito)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(r.texto.isEmpty ? r.nota : r.texto).font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(Tema.tinta(esquema).opacity(r.desfeito ? 0.45 : 1)).strikethrough(r.desfeito).lineLimit(1)
+                Text("\(nome) em \(r.nota)  ·  \(Hoje.formatar(r.quando, "dd/MM HH:mm"))  ·  \(r.origem)")
+                    .font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if r.desfeito { Chip(texto: "desfeito") }
+            else if sobre == r.id || confirmar == r.id {
+                BotaoPink(titulo: confirmar == r.id ? "Desfazer mesmo?" : "Desfazer") {
+                    if confirmar == r.id { confirmar = ""; desfazer(r) } else { confirmar = r.id }
+                }
+            }
+        }
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(sobre == r.id ? Tema.sutil(esquema) : .clear))
+        .contentShape(Rectangle())
+        .onHover { h in sobre = h ? r.id : (sobre == r.id ? nil : sobre) }
+        .help(r.texto)
     }
 
     func carregar() {

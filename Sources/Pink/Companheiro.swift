@@ -264,6 +264,42 @@ final class Companheiro: ObservableObject {
         }
     }
 
+    // MARK: a fala na janela do app
+
+    /// O que o Pink diz na lateral da janela: muda com a tela e com o que tem pra fazer.
+    func falaDaJanela(_ s: Secao) -> String {
+        let e = Estado.shared
+        let dia = Calendar.current.ordinality(of: .day, in: .year, for: Date()) ?? 0
+        func uma(_ opcoes: [String]) -> String { opcoes[dia % opcoes.count] }
+        if let x = expulsoAte, x > Date() { return "Hmpf. Me expulsou e agora quer papo." }
+        switch s {
+        case .hoje:
+            let h = Calendar.current.component(.hour, from: Date())
+            let oi = h < 12 ? "Bom dia, chefe." : (h < 18 ? "Boa tarde, chefe." : "Boa noite, chefe.")
+            let n = e.cobrarHoje.count
+            if n > 0 {
+                return oi + " " + uma(["\(n) te devendo resposta. Bora infernizar?", "Tem \(n) na lista negra de hoje.",
+                                        "\(n) pra cobrar. Adoro ver gente suando."])
+            }
+            return oi + " " + uma(["Ninguém pra cobrar. Que tédio.", "Dia limpo. Desconfio.", "Nada pegando fogo. Por enquanto."])
+        case .reunioes:
+            let n = Reunioes.shared.esperando.count
+            if let g = Reunioes.shared.lista.first(where: { Reunioes.shared.processando.contains($0.base) }) {
+                return g.situacao == .transcrevendo ? "Decifrando os resmungos da reunião..." : "Separando quem prometeu o quê..."
+            }
+            if n > 0 { return n == 1 ? "Tem um dossiê esperando a sua canetada." : "\(n) dossiês esperando a sua canetada." }
+            return uma(["Tudo que eu ouvi tá guardado aqui.", "Meu arquivo de provas.", "Grava que eu escuto tudo."])
+        case .caixa:
+            return uma(["Papelada. Assina ou rasga.", "Nada entra no cofre sem a sua bênção.", "Você manda, eu guardo."])
+        case .conversa:
+            return uma(["Fala. Ninguém escuta, só eu.", "Pergunta que eu sei de tudo.", "Desembucha."])
+        case .pessoas:
+            return uma(["Sei de todo mundo. Pergunta.", "Minhas fichas. Uma por vítima.", "Quem a gente vai estudar hoje?"])
+        case .historico:
+            return uma(["Tudo que eu fiz. Dá pra desfazer.", "Meu livro de crimes.", "Aqui ninguém apaga rastro. Só você."])
+        }
+    }
+
     // MARK: bordões
 
     /// Sorteia uma frase do humor sem repetir a mesma em 14 dias.

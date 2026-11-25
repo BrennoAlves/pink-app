@@ -31,15 +31,15 @@ struct ReunioesVista: View {
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
-                TextField("Procurar pessoa, unidade ou assunto", text: $busca)
-                    .textFieldStyle(.roundedBorder)
+                Cabecalho(titulo: "Reuniões").padding(.leading, 4)
+                CampoBusca(dica: "Pessoa, unidade ou assunto", texto: $busca)
                 FlowLayout(espaco: 6) {
                     ForEach(Self.filtros, id: \.self) { f in
                         Button { filtro = f } label: {
                             Text(f).font(.system(size: 11.5, weight: .medium))
                                 .padding(.horizontal, 9).padding(.vertical, 4)
                                 .background(Capsule().fill(filtro == f ? Tema.rosa : Tema.sutil(esquema)))
-                                .foregroundStyle(filtro == f ? Color.white : Color.primary)
+                                .foregroundStyle(filtro == f ? Color.white : Tema.tinta(esquema).opacity(0.8))
                         }
                         .buttonStyle(Apertar())
                     }
@@ -58,26 +58,26 @@ struct ReunioesVista: View {
                     let itens = Lixeira.itens()
                     if itens.isEmpty { Text("Vazia.").font(.system(size: 11)).foregroundStyle(.secondary) }
                     ForEach(itens, id: \.self) { b in
-                        HStack { Text(b).font(.system(size: 11)).lineLimit(1); Spacer(); Button("Restaurar") { r.restaurar(b) }.controlSize(.small) }
+                        HStack { Text(b).font(.system(size: 11)).lineLimit(1); Spacer(); BotaoPink(titulo: "Restaurar") { r.restaurar(b) } }
                     }
                     Text("Some de vez em 30 dias.").font(.system(size: 10.5)).foregroundStyle(.secondary)
                 }
                 .font(.system(size: 12))
             }
-            .padding(14)
-            .frame(width: 310)
+            .padding(.horizontal, 14).padding(.top, 44).padding(.bottom, 14)
+            .frame(width: 320)
 
-            Divider()
+            Rectangle().fill(Tema.linha(esquema)).frame(width: 1)
 
             Group {
                 if let b = j.gravacao, let g = r.gravacao(b) {
                     PosReuniaoVista(g: g).id(g.base)
                 } else {
-                    VStack(spacing: 10) {
-                        PinkDesenho(fase: .parado).frame(width: 90, height: 80)
-                        Text("Escolha uma gravação na lista").font(.system(size: 15, weight: .semibold, design: .rounded))
-                        Button { GravadorJanela.shared.comecar(tipo: .reuniao) } label: { Label("Gravar uma reunião agora", systemImage: "record.circle") }
-                            .buttonStyle(.borderedProminent).tint(Tema.rosa)
+                    VStack(spacing: 12) {
+                        Vazio(frase: r.lista.isEmpty ? "Ainda não ouvi nada." : "Escolhe um dossiê aí do lado.",
+                              sub: "Tudo que você grava fica aqui, com a ata, o áudio e a transcrição.")
+                            .frame(maxHeight: 220)
+                        BotaoPink(titulo: "Gravar uma reunião agora", primario: true) { GravadorJanela.shared.comecar(tipo: .reuniao) }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -92,10 +92,10 @@ struct ReunioesVista: View {
         let processando = r.processando.contains(g.base)
         return Button { j.gravacao = g.base } label: {
             HStack(alignment: .top, spacing: 10) {
-                Image(systemName: g.ehReuniao ? "person.2.wave.2" : "mic")
-                    .font(.system(size: 13)).foregroundStyle(sel ? Tema.rosa : .secondary).frame(width: 18).padding(.top, 2)
+                Quadradinho(letra: g.ehReuniao ? "R" : "V", destaque: g.situacao == .esperando || g.situacao == .erro)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(g.nomeVisivel).font(.system(size: 13, weight: .semibold)).lineLimit(2).multilineTextAlignment(.leading)
+                    Text(g.nomeVisivel).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Tema.tinta(esquema))
+                        .lineLimit(2).multilineTextAlignment(.leading)
                     HStack(spacing: 8) {
                         Text(Hoje.formatar(g.criada, "dd/MM HH:mm")).monospacedDigit()
                         if g.duracao > 0 { Text(tempoTexto(g.duracao)).monospacedDigit() }
@@ -108,8 +108,8 @@ struct ReunioesVista: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(10)
-            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(sel ? Tema.rosa.opacity(0.14) : Color.clear))
+            .padding(.horizontal, 8).padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(sel ? Tema.sutil(esquema) : Color.clear))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -140,13 +140,18 @@ struct PosReuniaoVista: View {
                 cabecalho
                 acoes
                 if g.temAudio { tocadorVista }
+                if g.situacao == .salva, let a = g.ata, let t = try? String(contentsOfFile: a, encoding: .utf8) {
+                    ForEach(secoesDaNota(t).filter { ["Resumo", "Decisões", "Minhas anotações"].contains($0.titulo) && !$0.texto.isEmpty }, id: \.titulo) { s in
+                        Cartao(titulo: s.titulo) { textoNota(s.texto).font(.system(size: 13.5)).lineSpacing(3).textSelection(.enabled) }
+                    }
+                }
                 if let rev = r.revisao(g) {
                     revisao(rev).transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
                 }
                 if g.temTranscricao && g.situacao != .transcrevendo { perguntas }
                 if g.temTranscricao { transcricao }
             }
-            .padding(22)
+            .padding(.horizontal, 28).padding(.top, 44).padding(.bottom, 26)
             .animation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .easeOut(duration: 0.25), value: g.situacao)
         }
         .onAppear { titulo = g.titulo; if g.temAudio { tocador.carregar(g.audio) } }
@@ -169,7 +174,7 @@ struct PosReuniaoVista: View {
             HStack(spacing: 10) {
                 Chip(texto: processando ? "processando" : g.situacao.nome, cor: processando ? .orange : g.situacao.cor)
                     .contentTransition(.opacity).animation(.easeOut(duration: 0.2), value: g.situacao)
-                if g.ehReuniao {
+                if g.ehReuniao && g.situacao != .salva {
                     Picker("Tipo de reunião", selection: Binding(get: { g.modelo }, set: { r.mudarModelo(g, $0) })) {
                         ForEach(ModeloReuniao.allCases) { Text($0.rawValue).tag($0.rawValue) }
                     }
@@ -184,7 +189,7 @@ struct PosReuniaoVista: View {
             }
             if let a = g.ata {
                 Button { NSWorkspace.shared.open(URL(fileURLWithPath: a)) } label: { Label("Abrir a ata no Obsidian", systemImage: "arrow.up.forward.square") }
-                    .buttonStyle(.link)
+                    .buttonStyle(LinkPink())
             }
         }
     }
@@ -270,14 +275,19 @@ struct PosReuniaoVista: View {
     }
 
     var tocadorVista: some View {
-        Cartao(titulo: "Áudio", icone: "play.circle") {
+        Cartao(titulo: "Áudio") {
             HStack(spacing: 10) {
-                Button { tocador.alternar() } label: { Image(systemName: tocador.tocando ? "pause.fill" : "play.fill") }
-                    .buttonStyle(.bordered)
-                TimelineView(.periodic(from: .now, by: 0.5)) { _ in
-                    Text("\(tempoTexto(tocador.tempo)) / \(tempoTexto(tocador.duracao))").font(.system(size: 12)).monospacedDigit()
+                Button { tocador.alternar() } label: {
+                    Image(systemName: tocador.tocando ? "pause.fill" : "play.fill").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                        .frame(width: 34, height: 34).background(Circle().fill(Tema.rosa))
                 }
-                Spacer()
+                .buttonStyle(Apertar())
+                TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+                    VStack(alignment: .leading, spacing: 4) {
+                        ProgressView(value: tocador.duracao > 0 ? min(tocador.tempo / tocador.duracao, 1) : 0).tint(Tema.rosa)
+                        Text("\(tempoTexto(tocador.tempo)) de \(tempoTexto(tocador.duracao))").font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary)
+                    }
+                }
             }
             if !g.marcas.isEmpty {
                 Text("Momentos que você marcou").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
@@ -293,52 +303,47 @@ struct PosReuniaoVista: View {
     }
 
     func revisao(_ rev: Revisao) -> some View {
-        Cartao(titulo: rev.ata != nil ? "Ata e itens · nada gravado ainda" : "Itens · nada gravado ainda", icone: "checklist") {
+        Cartao(titulo: rev.ata != nil ? "Ata e itens, nada gravado ainda" : "Itens, nada gravado ainda") {
             CartaoRevisao(r: rev, modo: g.ehReuniao ? .reuniao : .voz,
                           aoGravar: { Task { _ = await r.gravar(g); Companheiro.shared.alimentar() } },
                           aoDescartar: { r.descartarRevisao(g) })
             if rev.ata != nil {
-                HStack(spacing: 6) {
-                    TextField("Ajustar a ata pedindo (ex. mais curta, tira a decisão 3)", text: $ajuste)
-                        .textFieldStyle(.roundedBorder)
-                        .onSubmit(ajustar)
-                    Button("Ajustar", action: ajustar).disabled(ajuste.isEmpty || !ocupado.isEmpty)
-                }
-                .font(.system(size: 12))
+                CampoPedido(dica: "Pede um ajuste: mais curta, tira a decisão 3...", texto: $ajuste, botao: "Ajustar", ocupado: ocupado == "ajuste", acao: ajustar)
             }
         }
     }
 
     var perguntas: some View {
-        Cartao(titulo: "Pergunta pra essa gravação", icone: "questionmark.bubble") {
-            HStack(spacing: 6) {
-                TextField("Quanto ficou o ITBI? Quem ficou de mandar o quê?", text: $pergunta)
-                    .textFieldStyle(.roundedBorder).onSubmit(perguntar)
-                Button("Perguntar", action: perguntar).disabled(pergunta.isEmpty || !ocupado.isEmpty)
+        Cartao(titulo: "Pergunta pra essa gravação") {
+            CampoPedido(dica: "Quanto ficou o ITBI? Quem ficou de mandar o quê?", texto: $pergunta, botao: "Perguntar", ocupado: ocupado == "pergunta", acao: perguntar)
+            if !resposta.isEmpty {
+                HStack(alignment: .top, spacing: 10) {
+                    PinkDesenho(fase: .parado, animado: false).frame(width: 30, height: 27)
+                    textoMD(resposta).font(.system(size: 13)).lineSpacing(2).textSelection(.enabled)
+                }
             }
-            if ocupado == "pergunta" { ProgressView().controlSize(.small) }
-            if !resposta.isEmpty { textoMD(resposta).font(.system(size: 13)).textSelection(.enabled) }
-            Divider()
-            HStack {
-                Button("Rascunho de resumo pros participantes") { rascunho() }.disabled(!ocupado.isEmpty)
+            HStack(spacing: 8) {
+                BotaoPink(titulo: "Rascunho de resumo pros participantes") { rascunho() }.disabled(!ocupado.isEmpty)
                 if ocupado == "resumo" { ProgressView().controlSize(.small) }
                 Spacer()
                 if !resumo.isEmpty {
-                    Button("Copiar") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(resumo, forType: .string) }
+                    BotaoPink(titulo: "Copiar", primario: true) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(resumo, forType: .string) }
                 }
             }
             if !resumo.isEmpty {
                 TextEditor(text: $resumo).font(.system(size: 13)).frame(minHeight: 90)
                     .scrollContentBackground(.hidden).padding(6)
                     .background(RoundedRectangle(cornerRadius: 8).fill(Tema.fundo(esquema)))
-                Text("Só um rascunho. Quem manda é você.").font(.system(size: 11)).foregroundStyle(.secondary)
+                Text("Só um rascunho. Eu nunca mando nada, quem manda é você.").font(.system(size: 11)).foregroundStyle(.secondary)
             }
         }
     }
 
     var transcricao: some View {
-        Cartao(titulo: "Transcrição", icone: "text.alignleft") {
-            DisclosureGroup(mostrarTranscricao ? "Esconder" : "Mostrar a transcrição", isExpanded: $mostrarTranscricao) {
+        Cartao(titulo: "Transcrição") {
+            Button(mostrarTranscricao ? "Esconder a transcrição" : "Mostrar tudo que eu ouvi") { mostrarTranscricao.toggle() }
+                .buttonStyle(LinkPink()).font(.system(size: 12.5, weight: .medium))
+            if mostrarTranscricao {
                 let trechos = g.lerTrechos()
                 if trechos.isEmpty {
                     Text(r.transcricao(g)).font(.system(size: 13)).textSelection(.enabled)
