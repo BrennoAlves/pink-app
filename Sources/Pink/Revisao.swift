@@ -42,14 +42,21 @@ struct AtaRascunho: Equatable {
 /// Regra de ouro: nada grava sem o Brenno apertar "gravar selecionados" (ou o botão de um item).
 @MainActor
 final class Revisao: ObservableObject, Identifiable {
-    let id = UUID()
-    @Published var itens: [ItemRev]
-    @Published var ata: AtaRascunho?
+    let id: UUID
+    let criada: Date
+    /// Gravação de onde veio (base do arquivo de áudio), se veio de áudio.
+    var gravacao: String?
+    @Published var itens: [ItemRev] { didSet { aoMudar?() } }
+    @Published var ata: AtaRascunho? { didSet { aoMudar?() } }
+    /// Quem guarda a revisão em disco liga aqui (toda edição vai pro disco).
+    var aoMudar: (() -> Void)?
     /// De onde veio (transcrição do áudio ou o texto), mostrado embaixo da revisão.
     let origem: String
     @Published private(set) var gravando = false
 
-    init(itens: [ItemIA], ata: AtaRascunho? = nil, origem: String = "") {
+    init(itens: [ItemIA], ata: AtaRascunho? = nil, origem: String = "", id: UUID = UUID(), criada: Date = Date()) {
+        self.id = id
+        self.criada = criada
         self.itens = itens.map(ItemRev.init)
         self.ata = ata
         self.origem = origem

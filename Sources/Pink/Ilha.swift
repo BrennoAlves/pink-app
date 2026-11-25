@@ -11,6 +11,8 @@ final class Ilha: ObservableObject {
     @Published var aberta = false
     @Published var topoNotch: CGFloat = 0
     @Published var larguraNotch: CGFloat = 0
+    /// Outro app ligou o microfone: a ilha pergunta se grava. Some sozinha em 20 s.
+    @Published var perguntaChamada = false
 
     private(set) var janela: NSPanel!
     private var sacola = Set<AnyCancellable>()
@@ -38,8 +40,12 @@ final class Ilha: ObservableObject {
         // a ilha aparece enquanto o Pink faz algo, no desfecho (que o Estado tira sozinho depois de 3 s)
         // e enquanto o Brenno deixar ela aberta
         Estado.shared.$fase
-            .combineLatest($expandida, Prefs.shared.$mostrarIlha)
-            .map { fase, expandida, mostrar in mostrar && (fase != .parado || expandida) }
+            .combineLatest($expandida, Prefs.shared.$mostrarIlha, Gravador.shared.$gravando)
+            .combineLatest($perguntaChamada)
+            .map { a, pergunta in
+                let (fase, expandida, mostrar, gravando) = a
+                return pergunta || gravando || (mostrar && (fase != .parado || expandida))
+            }
             .removeDuplicates()
             .sink { [weak self] v in self?.mudar(v) }
             .store(in: &sacola)
@@ -74,6 +80,12 @@ final class Ilha: ObservableObject {
             fechar = w
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: w)
         }
+    }
+
+    func perguntarSeGrava() {
+        guard Prefs.shared.perguntarChamada, !Gravador.shared.gravando else { return }
+        perguntaChamada = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in self?.perguntaChamada = false }
     }
 
     func clicar() {
@@ -126,10 +138,33 @@ struct IlhaVista: View {
         .environment(\.colorScheme, .dark)
     }
 
-    var linhaPrincipal: some View {
+    @ViewBuilder var linhaPrincipal: some View {
+        if ilha.perguntaChamada {
+            HStack(spacing: 9) {
+                PinkDesenho(fase: .gravando).frame(width: 30, height: 27)
+                Text("Chamada começou. Gravo a reunião?").font(.system(size: 12.5, weight: .medium, design: .rounded)).foregroundStyle(.white)
+                Spacer(minLength: 6)
+                botaoIlha("Gravar") { ilha.perguntaChamada = false; GravadorJanela.shared.comecar(tipo: .reuniao) }
+                botaoIlha("Agora não", claro: false) { ilha.perguntaChamada = false }
+            }
+        } else {
+            linhaNormal
+        }
+    }
+
+    func botaoIlha(_ t: String, claro: Bool = true, _ acao: @escaping () -> Void) -> some View {
+        Button(action: acao) {
+            Text(t).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(claro ? .black : .white)
+                .padding(.horizontal, 10).padding(.vertical, 4)
+                .background(Capsule().fill(claro ? Color.white : Color.white.opacity(0.18)))
+        }
+        .buttonStyle(.plain)
+    }
+
+    var linhaNormal: some View {
         HStack(spacing: 9) {
-            PinkDesenho(fase: estado.fase).frame(width: 30, height: 27)
-            Text(estado.status)
+            PinkDesenho(fase: gravador.gravando && !estado.fase.ativo ? .gravando : estado.fase).frame(width: 30, height: 27)
+            Text(gravador.gravando && !estado.fase.ativo ? (gravador.pausado ? "Pausado" : "Gravando") : estado.status)
                 .font(.system(size: 12.5, weight: .medium, design: .rounded))
                 .foregroundStyle(.white)
                 .lineLimit(1)
@@ -141,6 +176,25 @@ struct IlhaVista: View {
     }
 
     @ViewBuilder var direita: some View {
+        if gravador.gravando {
+            // controle da gravação direto na ilha, sem abrir janela
+            HStack(spacing: 8) {
+                if !gravador.pausado { Circle().fill(Color.red).frame(width: 7, height: 7).modifier(Pulsar()) }
+                Medidor(nivel: gravador.pausado ? 0 : gravador.nivel, cor: .white).frame(width: 40, height: 14)
+                RelogioGravacao().foregroundStyle(.white).scaleEffect(0.6)
+                Button { gravador.alternarPausa() } label: { Image(systemName: gravador.pausado ? "play.fill" : "pause.fill") }
+                    .buttonStyle(.plain).foregroundStyle(.white).help(gravador.pausado ? "Retomar" : "Pausar")
+                Button { GravadorJanela.shared.alternar() } label: { Image(systemName: "stop.fill") }
+                    .buttonStyle(.plain).foregroundStyle(.white).help("Parar e mandar pra revisão")
+                Button { GravadorJanela.shared.mostrar() } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
+                    .buttonStyle(.plain).foregroundStyle(.white.opacity(0.7)).help("Abrir o gravador")
+            }
+        } else {
+            direitaFase
+        }
+    }
+
+    @ViewBuilder var direitaFase: some View {
         switch estado.fase {
         case .gravando:
             HStack(spacing: 7) {

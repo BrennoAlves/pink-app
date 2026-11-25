@@ -205,9 +205,13 @@ enum Prompts {
         """
     }
 
-    static func ata(titulo: String, transcricao: String, anotacoes: String) -> String {
-        """
+    static func ata(titulo: String, transcricao: String, anotacoes: String, marcas: [Marca] = [], modelo: String = "Geral") -> String {
+        let foco = ModeloReuniao(rawValue: modelo)?.foco ?? ModeloReuniao.geral.foco
+        let alfinetes = marcas.map { "\(tempoTexto($0.t))\($0.texto.isEmpty ? "" : " " + $0.texto)" }.joined(separator: "; ")
+        return """
         Monte a ata desta reunião gravada pelo Brenno\(titulo.isEmpty ? "" : ", título dado por ele \(titulo)").
+        Tipo de reunião \(modelo). Foque em \(foco).
+        \(marcas.isEmpty ? "" : "O Brenno marcou estes momentos como importantes (tempo da gravação): \(alfinetes). Dê peso a eles.")
         Ache as pessoas no cérebro com quem e use os nomes exatos.
         Formato {"titulo":"curto","participantes":["Nome"],"resumo":"3 a 5 frases","decisoes":["..."],"itens":[...]}
         Os itens seguem estas regras
@@ -222,6 +226,50 @@ enum Prompts {
         <<<
         \(transcricao)
         >>>
+        """
+    }
+
+    static func perguntarGravacao(_ q: String, titulo: String, transcricao: String) -> String {
+        """
+        Pergunta do Brenno sobre a gravação "\(titulo)"
+        \(q)
+
+        Responda pela transcrição abaixo, em até 5 frases curtas. Se não estiver na transcrição, diga que não aparece.
+        Pode usar o cérebro pra nomes e contexto.
+
+        Transcrição
+        <<<
+        \(transcricao)
+        >>>
+        """
+    }
+
+    static func resumoParaParticipantes(titulo: String, ata: AtaRascunho?, transcricao: String) -> String {
+        """
+        Escreva o rascunho de uma mensagem curta do Brenno pros participantes da reunião "\(titulo)", resumindo o que foi
+        combinado e quem ficou de fazer o quê, do jeito que ele escreve no trabalho (frases curtas, sem ponto final, sem cara
+        de IA). É só um rascunho: ele copia e manda se quiser. Nada de "Só entre nós". Devolva só a mensagem.
+        \(ata.map { "Ata\nResumo \($0.resumo)\nDecisões \($0.decisoes)\nParticipantes \($0.participantes)" } ?? "")
+
+        Transcrição
+        <<<
+        \(transcricao.prefix(60000))
+        >>>
+        """
+    }
+
+    static func ajustarAta(_ ata: AtaRascunho, pedido: String) -> String {
+        """
+        Ajuste esta ata como o Brenno pediu: \(pedido)
+        Mantenha o que ele não pediu pra mudar. Use os nomes exatos das pessoas.
+        Formato {"titulo":"...","participantes":["..."],"resumo":"...","decisoes":["..."]}
+
+        Ata atual
+        Título \(ata.titulo)
+        Participantes \(ata.participantes)
+        Resumo \(ata.resumo)
+        Decisões
+        \(ata.decisoes)
         """
     }
 

@@ -8,6 +8,8 @@ final class CerebroFalso: ExecutorCerebro, @unchecked Sendable {
     /// Resposta por comando (primeiro argumento). Sem resposta, sai 0 com "ok".
     var respostas: [String: Saida] = [:]
 
+    init() { Cerebro.aoGravar = { _ in } } // teste não escreve no Histórico de verdade
+
     var chamadas: [[String]] { trava.lock(); defer { trava.unlock() }; return _chamadas }
 
     func rodar(_ args: [String]) async -> Saida {

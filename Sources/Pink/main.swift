@@ -10,12 +10,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppDelegate.shared = self
+        montarMenuPrincipal()
         MenuBarra.shared.montar()
         Painel.shared.montar()
         Ilha.shared.montar()
+
+        // nada se perde: revisões e gravações voltam do disco
+        PainelModelo.shared.restaurarRevisoes()
+        Lixeira.esvaziarVelhos()
+        Reunioes.shared.recarregar()
+        Companheiro.shared.ligar()
         Mascote.shared.atualizar()
 
         PainelModelo.shared.aoPedirPainel = { Painel.shared.mostrar() }
+        Gravador.shared.aoParadaAutomatica = { aviso in
+            GravadorJanela.shared.parar(como: .reuniao)
+            Estado.shared.falar(aviso)
+        }
+        DetectorChamada.shared.aoComecarChamada = { Ilha.shared.perguntarSeGrava() }
+        DetectorChamada.shared.ligar()
 
         let a = AtalhosGlobais.shared
         a.aoBarra = { Painel.shared.alternar() }
@@ -40,10 +53,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Abrir o Pink de novo (Spotlight, Launchpad, Finder) com ele já rodando mostra a barra de comando.
+    /// Clicar no Pink na Dock (ou abrir de novo pelo Spotlight) abre a janela do app.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        Painel.shared.mostrar()
+        JanelaApp.shared.mostrar()
         return false
     }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    /// Menu do app (aparece quando o Pink está na frente). Sem o menu Editar, copiar e colar não funcionam nos campos.
+    private func montarMenuPrincipal() {
+        let principal = NSMenu()
+        let app = NSMenu(title: "Pink")
+        app.addItem(withTitle: "Abrir o Pink", action: #selector(abrirJanela), keyEquivalent: "0").target = self
+        app.addItem(withTitle: "Preferências...", action: #selector(abrirPrefs), keyEquivalent: ",").target = self
+        app.addItem(.separator())
+        app.addItem(withTitle: "Esconder o Pink", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(withTitle: "Sair do Pink", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let itemApp = NSMenuItem(); itemApp.submenu = app; principal.addItem(itemApp)
+
+        let editar = NSMenu(title: "Editar")
+        editar.addItem(withTitle: "Desfazer", action: Selector(("undo:")), keyEquivalent: "z")
+        editar.addItem(withTitle: "Refazer", action: Selector(("redo:")), keyEquivalent: "Z")
+        editar.addItem(.separator())
+        editar.addItem(withTitle: "Recortar", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editar.addItem(withTitle: "Copiar", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editar.addItem(withTitle: "Colar", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editar.addItem(withTitle: "Selecionar tudo", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let itemEditar = NSMenuItem(); itemEditar.submenu = editar; principal.addItem(itemEditar)
+
+        let ir = NSMenu(title: "Ir")
+        for (i, s) in Secao.allCases.enumerated() {
+            let it = NSMenuItem(title: s.nome, action: #selector(irPara(_:)), keyEquivalent: "")
+            it.tag = i; it.target = self
+            if i < 6 { it.keyEquivalent = "\(i + 1)"; it.keyEquivalentModifierMask = [.command, .option] }
+            ir.addItem(it)
+        }
+        ir.addItem(.separator())
+        ir.addItem(withTitle: "Gravar reunião", action: #selector(gravarReuniao), keyEquivalent: "r").target = self
+        let itemIr = NSMenuItem(); itemIr.submenu = ir; principal.addItem(itemIr)
+
+        let janela = NSMenu(title: "Janela")
+        janela.addItem(withTitle: "Minimizar", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        janela.addItem(withTitle: "Fechar", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let itemJanela = NSMenuItem(); itemJanela.submenu = janela; principal.addItem(itemJanela)
+        NSApp.mainMenu = principal
+        NSApp.windowsMenu = janela
+    }
+
+    @objc func abrirJanela() { JanelaApp.shared.mostrar() }
+    @objc func abrirPrefs() { abrirPreferencias() }
+    @objc func irPara(_ s: NSMenuItem) { JanelaApp.shared.mostrar(Secao.allCases[s.tag]) }
+    @objc func gravarReuniao() { GravadorJanela.shared.comecar(tipo: .reuniao) }
 
     func applicationDidBecomeActive(_ notification: Notification) {
         Permissoes.shared.atualizar()
@@ -193,5 +254,6 @@ if let i = args.firstIndex(of: "--icone"), i + 1 < args.count {
 let app = NSApplication.shared
 let delegado = MainActor.assumeIsolated { AppDelegate() }
 app.delegate = delegado
-app.setActivationPolicy(.accessory)
+// na Dock por padrão; dá pra voltar a ser só da barra de menu nas Preferências
+app.setActivationPolicy(Prefs.shared.dock ? .regular : .accessory)
 app.run()

@@ -93,26 +93,44 @@ struct Cerebro {
 
     // MARK: escrita (só por botão)
 
-    func gravar(_ item: ItemRev, criar: String? = nil, nova: Bool = false) async -> ResultadoGravacao {
+    /// Toda gravação que deu certo passa aqui (o Histórico do app). Os testes desligam.
+    nonisolated(unsafe) static var aoGravar: (Registro) -> Void = { Historico.anotar($0) }
+
+    func gravar(_ item: ItemRev, criar: String? = nil, nova: Bool = false, origem: String = "Pink") async -> ResultadoGravacao {
         if item.tipo == .fato {
             var a = ["fato", item.nota, item.texto]
             if let criar { a += ["--criar", criar] }
-            return Cerebro.resultado(await executor.rodar(a), codigoNaoExiste: 2)
+            let r = Cerebro.resultado(await executor.rodar(a), codigoNaoExiste: 2)
+            if r.ok { Cerebro.aoGravar(Registro(tipo: "fato", nota: item.nota, texto: item.texto, origem: origem)) }
+            return r
         }
         var a = ["pendencia", "--titulo", item.titulo, "--com", item.com, "--origem", "pink"]
         if !item.proximo.isEmpty { a += ["--proximo", item.proximo] }
         if !item.cobrar.isEmpty { a += ["--cobrar", item.cobrar] }
         if nova { a.append("--nova") }
-        return Cerebro.resultado(await executor.rodar(a), codigoParecida: 3)
+        let r = Cerebro.resultado(await executor.rodar(a), codigoParecida: 3)
+        if case .gravado(let out) = r {
+            // o cerebro.py devolve o id da pendência (P261125-...); o Histórico usa pra desfazer
+            let id = out.range(of: #"P\d{6}-[\w-]+"#, options: .regularExpression).map { String(out[$0]) } ?? item.titulo
+            Cerebro.aoGravar(Registro(tipo: "pendencia", nota: id, texto: item.titulo, origem: origem))
+        }
+        return r
     }
+
+    /// Roda um comando do cerebro.py que não tem método próprio (promover, descartar...).
+    func comando(_ args: [String]) async -> Saida { await executor.rodar(args) }
 
     /// Fato "cobrado pelo Brenno" na nota da pendência.
     func marcarCobrado(_ p: Pendencia) async -> ResultadoGravacao {
-        Cerebro.resultado(await executor.rodar(["fato", p.id, "cobrado pelo Brenno"]), codigoNaoExiste: 2)
+        let r = Cerebro.resultado(await executor.rodar(["fato", p.id, "cobrado pelo Brenno"]), codigoNaoExiste: 2)
+        if r.ok { Cerebro.aoGravar(Registro(tipo: "fato", nota: p.id, texto: "cobrado pelo Brenno", origem: "Pendências")) }
+        return r
     }
 
     func resolver(_ p: Pendencia) async -> ResultadoGravacao {
-        Cerebro.resultado(await executor.rodar(["status", p.id, "resolvida", "resolvida pelo Brenno no Pink"]))
+        let r = Cerebro.resultado(await executor.rodar(["status", p.id, "resolvida", "resolvida pelo Brenno no Pink"]))
+        if r.ok { Cerebro.aoGravar(Registro(tipo: "status", nota: p.id, texto: "resolvida: \(p.titulo)", origem: "Pendências")) }
+        return r
     }
 
     /// Cria a nota da ata em Reuniões/AAAA-MM-DD Título.md. Nunca sobrescreve: acrescenta 2, 3...
@@ -128,6 +146,7 @@ struct Cerebro {
             nome = "\(data) \(base) \(n)"; url = pasta.appendingPathComponent(nome + ".md"); n += 1
         }
         try Cerebro.markdownDaAta(ata, nome: nome, data: data).write(to: url, atomically: true, encoding: .utf8)
+        Cerebro.aoGravar(Registro(tipo: "ata", nota: nome, texto: ata.resumo, origem: ata.audio.isEmpty ? "Reunião" : ata.audio))
         return url
     }
 

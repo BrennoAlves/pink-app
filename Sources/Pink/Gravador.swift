@@ -1,23 +1,38 @@
 import AVFoundation
+import CoreAudio
 import Foundation
 
 /// Grava m4a/AAC em _fora-do-cofre/audios. Reunião grava em pedaços de 5 min pra não perder nada se cair.
+/// Pausar não fecha o arquivo; marcar põe um alfinete no tempo gravado (sem contar as pausas).
 @MainActor
 final class Gravador: NSObject, ObservableObject {
     static let shared = Gravador()
 
     @Published private(set) var gravando = false
+    @Published private(set) var pausado = false
     @Published private(set) var nivel: Float = 0
     @Published private(set) var inicio: Date?
+    @Published private(set) var marcas: [Marca] = []
+    /// Tempo já gravado antes da pausa atual (o cronômetro soma com o trecho corrente).
+    @Published private(set) var acumulado: TimeInterval = 0
+    @Published private(set) var trechoDesde: Date?
+    /// Base do arquivo da gravação em andamento (ex. 2026-11-25-11-01-reuniao).
+    @Published private(set) var base = ""
+    /// Avisos pra quem mostra (ex. "parei por silêncio").
+    var aoParadaAutomatica: (String) -> Void = { _ in }
 
     private var recorder: AVAudioRecorder?
     private var medidor: Timer?
     private var pedacos: [URL] = []
-    private var base = ""
     private var emPedacos = false
     private var trocaPedaco: Timer?
+    private var silencioDesde: Date?
 
     static let duracaoPedaco: TimeInterval = 300
+    /// Reunião para sozinha depois disso em silêncio.
+    static let limiteSilencio: TimeInterval = 15 * 60
+
+    var tempo: TimeInterval { acumulado + (trechoDesde.map { Date().timeIntervalSince($0) } ?? 0) }
 
     func permissao() async -> Bool {
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
@@ -40,18 +55,26 @@ final class Gravador: NSObject, ObservableObject {
             throw NSError(domain: "pink", code: 1, userInfo: [NSLocalizedDescriptionKey: "Sem acesso ao microfone. Libere em Ajustes, Privacidade, Microfone; se já liberou, reabra o Pink pelo menu."])
         }
         try FileManager.default.createDirectory(atPath: Prefs.shared.audios, withIntermediateDirectories: true)
-        base = "\(Hoje.formatar(Date(), "yyyy-MM-dd-HH-mm"))-\(sufixo)"
+        base = "\(Hoje.formatar(Date(), "yyyy-MM-dd-HH-mm-ss"))-\(sufixo)"
         emPedacos = pedacos
         self.pedacos = []
+        marcas = []
+        acumulado = 0
+        silencioDesde = nil
         try abrirPedaco()
         gravando = true
+        pausado = false
         inicio = Date()
+        trechoDesde = Date()
         medidor = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.medir() }
         }
         if pedacos {
             trocaPedaco = Timer.scheduledTimer(withTimeInterval: Gravador.duracaoPedaco, repeats: true) { [weak self] _ in
-                Task { @MainActor in try? self?.abrirPedaco() }
+                Task { @MainActor in
+                    guard let self, !self.pausado else { return }
+                    try? self.abrirPedaco()
+                }
             }
         }
     }
@@ -67,20 +90,59 @@ final class Gravador: NSObject, ObservableObject {
         pedacos.append(url)
     }
 
+    func pausar() {
+        guard gravando, !pausado else { return }
+        recorder?.pause()
+        acumulado = tempo
+        trechoDesde = nil
+        pausado = true
+        nivel = 0
+    }
+
+    func retomar() {
+        guard gravando, pausado else { return }
+        recorder?.record()
+        trechoDesde = Date()
+        pausado = false
+        silencioDesde = nil
+    }
+
+    func alternarPausa() { pausado ? retomar() : pausar() }
+
+    func marcar(_ texto: String = "") {
+        guard gravando else { return }
+        marcas.append(Marca(t: tempo, texto: texto.trimmingCharacters(in: .whitespaces)))
+    }
+
     private func medir() {
-        guard let r = recorder else { return }
+        guard let r = recorder, !pausado else { return }
         r.updateMeters()
         let db = r.averagePower(forChannel: 0) // -160...0
         let n = max(0, min(1, (db + 50) / 50))
         nivel = nivel * 0.6 + n * 0.4
+        // reunião em silêncio por muito tempo: para e avisa
+        guard emPedacos else { return }
+        if n < 0.08 {
+            if silencioDesde == nil { silencioDesde = Date() }
+            if let s = silencioDesde, Date().timeIntervalSince(s) > Gravador.limiteSilencio {
+                silencioDesde = nil
+                aoParadaAutomatica("Fiquei 15 minutos sem ouvir nada e parei a gravação.")
+            }
+        } else {
+            silencioDesde = nil
+        }
     }
 
     /// Para e devolve o arquivo final (pedaços juntados com ffmpeg quando é reunião).
     func parar() async -> URL? {
+        let duracao = tempo
         medidor?.invalidate(); trocaPedaco?.invalidate()
         recorder?.stop(); recorder = nil
         gravando = false
+        pausado = false
         nivel = 0
+        acumulado = duracao
+        trechoDesde = nil
         guard !pedacos.isEmpty else { return nil }
         if pedacos.count == 1 {
             if emPedacos {
@@ -103,11 +165,60 @@ final class Gravador: NSObject, ObservableObject {
         return pedacos.first // não perde nada: os pedaços ficam na pasta
     }
 
+    /// Para sem guardar nada: apaga os pedaços gravados.
+    func descartar() {
+        let arquivos = pedacos
+        cancelar()
+        for p in arquivos { try? FileManager.default.removeItem(at: p) }
+        pedacos = []
+        marcas = []
+        acumulado = 0
+    }
+
     func cancelar() {
         medidor?.invalidate(); trocaPedaco?.invalidate()
         recorder?.stop(); recorder = nil
         gravando = false
+        pausado = false
+        trechoDesde = nil
         nivel = 0
+    }
+}
+
+/// Percebe quando outro app (Meet, Teams, Zoom) liga o microfone, pra ilha perguntar se grava.
+/// Lê a propriedade "rodando em algum lugar" do microfone padrão; não grava nada sozinho.
+@MainActor
+final class DetectorChamada: ObservableObject {
+    static let shared = DetectorChamada()
+    @Published private(set) var microfoneEmUso = false
+    /// Quem mostra a pergunta liga aqui.
+    var aoComecarChamada: () -> Void = {}
+    private var timer: Timer?
+
+    func ligar() {
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { _ in
+            Task { @MainActor in DetectorChamada.shared.checar() }
+        }
+    }
+
+    private func checar() {
+        let emUso = DetectorChamada.microfoneRodando() && !Gravador.shared.gravando
+        if emUso && !microfoneEmUso { aoComecarChamada() }
+        microfoneEmUso = emUso
+    }
+
+    nonisolated static func microfoneRodando() -> Bool {
+        var id = AudioDeviceID(0)
+        var tam = UInt32(MemoryLayout<AudioDeviceID>.size)
+        var end = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice,
+                                             mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &end, 0, nil, &tam, &id) == noErr, id != 0 else { return false }
+        var rodando = UInt32(0)
+        tam = UInt32(MemoryLayout<UInt32>.size)
+        end.mSelector = kAudioDevicePropertyDeviceIsRunningSomewhere
+        guard AudioObjectGetPropertyData(id, &end, 0, nil, &tam, &rodando) == noErr else { return false }
+        return rodando != 0
     }
 }
 
@@ -130,7 +241,8 @@ enum Transcricao {
         var visto = Set<String>()
         candidatos = candidatos.filter { visto.insert(Shell.resolver($0)).inserted }
         for py in candidatos where FileManager.default.isExecutableFile(atPath: Shell.resolver(py)) {
-            let s = await Shell.rodar(py, [script, audio.path], cwd: Prefs.shared.cofre, env: ["WHISPER_MODELO": Prefs.shared.whisper])
+            let s = await Shell.rodar(py, [script, audio.path], cwd: Prefs.shared.cofre,
+                                      env: ["WHISPER_MODELO": Prefs.shared.whisper, "WHISPER_DICAS": Prefs.shared.dicionario])
             switch s.codigo {
             case 0: return s.out.trimmingCharacters(in: .whitespacesAndNewlines)
             case 3: throw Erro.semFFmpeg

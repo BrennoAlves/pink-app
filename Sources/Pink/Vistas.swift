@@ -98,9 +98,13 @@ struct VistaRevisao: View {
     var modo: Modo
     var vazio: String
     @ObservedObject var m = PainelModelo.shared
+    @ObservedObject var biblioteca = Reunioes.shared
     var body: some View {
         if let r = m.revisao(modo) {
             CartaoRevisao(r: r, modo: modo)
+        } else if (modo == .voz || modo == .reuniao) && biblioteca.processandoAlgum(tipo: modo == .voz ? "voz" : "reuniao") {
+            Text(modo == .voz ? "Transcrevendo e separando os itens..." : "Transcrevendo e montando a ata. Pode fechar, eu aviso.")
+                .font(.system(size: 13)).foregroundStyle(.secondary)
         } else if m.rodando && m.modo == modo {
             Text("Separando fato de pendência...").font(.system(size: 13)).foregroundStyle(.secondary)
         } else if !vazio.isEmpty {
@@ -112,6 +116,9 @@ struct VistaRevisao: View {
 struct CartaoRevisao: View {
     @ObservedObject var r: Revisao
     var modo: Modo
+    /// Quem gravou e quem descarta, quando não é a barra (ex. o pós-reunião).
+    var aoGravar: (() -> Void)? = nil
+    var aoDescartar: (() -> Void)? = nil
     @ObservedObject var m = PainelModelo.shared
     var body: some View {
         if r.vazia {
@@ -122,10 +129,10 @@ struct CartaoRevisao: View {
                 if !r.itens.isEmpty { Titulo(t: "Revisão · nada gravado ainda") }
                 ForEach($r.itens) { $item in CartaoItem(item: $item, r: r) }
                 HStack(spacing: 8) {
-                    BotaoPink(titulo: "Gravar selecionados (\(r.paraGravar))", primario: true) { m.gravarSelecionados(r) }
+                    BotaoPink(titulo: "Gravar selecionados (\(r.paraGravar))", primario: true) { if let g = aoGravar { g() } else { m.gravarSelecionados(r) } }
                         .disabled(r.paraGravar == 0 || r.gravando)
                         .opacity(r.paraGravar == 0 ? 0.5 : 1)
-                    BotaoPink(titulo: "Descartar") { m.descartar(modo) }
+                    BotaoPink(titulo: "Descartar") { if let d = aoDescartar { d() } else { m.descartar(modo) } }
                     Spacer()
                 }
                 .padding(.top, 2)

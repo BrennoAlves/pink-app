@@ -92,12 +92,32 @@ final class PainelModelo: ObservableObject {
 
     var gravador: Gravador { Gravador.shared }
 
-    func revisao(_ m: Modo) -> Revisao? { revisoes[m] }
+    /// Voz e reunião vêm de gravação: a revisão mora na biblioteca (Reunioes), salva em disco.
+    func revisao(_ m: Modo) -> Revisao? {
+        if (m == .voz || m == .reuniao) && usaBiblioteca { return Reunioes.shared.revisaoRecente(tipo: m == .voz ? "voz" : "reuniao") }
+        return revisoes[m]
+    }
+    /// Desligado nos testes (lá a revisão de voz e reunião fica só aqui).
+    var usaBiblioteca = false
 
-    /// Põe uma revisão pronta no modo dela. Cada modo de captura tem só a sua.
+    /// Põe uma revisão pronta no modo dela. Cada modo de captura tem só a sua. Vai pro disco e cada edição também.
     func receber(_ r: Revisao, para m: Modo) {
         precondition(m.capturaItens, "só modo de captura tem revisão")
         revisoes[m] = r
+        guard usaBiblioteca else { return }
+        r.aoMudar = { [weak r] in if let r { Revisoes.salvar(r.salva(modo: m)) } }
+        Revisoes.salvar(r.salva(modo: m))
+    }
+
+    /// Ao abrir o Pink: devolve pra cada modo a revisão que ficou esperando (Anotar e Colar; voz e reunião estão na biblioteca).
+    func restaurarRevisoes() {
+        usaBiblioteca = true
+        for s in Revisoes.todas() where s.gravacao == nil {
+            guard let m = Modo(rawValue: s.modo), m.capturaItens, revisoes[m] == nil else { continue }
+            let r = Revisao.de(s)
+            revisoes[m] = r
+            r.aoMudar = { [weak r] in if let r { Revisoes.salvar(r.salva(modo: m)) } }
+        }
     }
 
     // MARK: navegação
@@ -234,6 +254,14 @@ final class PainelModelo: ObservableObject {
 
     /// GRAVA: só pelo botão "gravar selecionados" da revisão.
     func gravarSelecionados(_ r: Revisao) {
+        if let base = r.gravacao, let g = Reunioes.shared.gravacao(base) {
+            executar(.buscando) { _ in
+                let falhas = await Reunioes.shared.gravar(g)
+                if falhas > 0 { throw Aviso(mensagem: "\(falhas) itens precisam de atenção.") }
+                return "Gravado no cérebro."
+            }
+            return
+        }
         executar(.buscando) { [unowned self] _ in
             let falhas = await r.gravarSelecionados(em: cerebro())
             NotificationCenter.default.post(name: .pendenciasMudaram, object: nil)
@@ -253,6 +281,10 @@ final class PainelModelo: ObservableObject {
     }
 
     func descartar(_ m: Modo) {
+        if let r = revisao(m) {
+            if let base = r.gravacao, let g = Reunioes.shared.gravacao(base) { Reunioes.shared.descartarRevisao(g) }
+            else if usaBiblioteca { Revisoes.apagar(r.id.uuidString) }
+        }
         revisoes[m] = nil
         transcricoes[m] = nil
         estado.falar("Joguei fora. Ninguém viu.")
@@ -266,6 +298,7 @@ final class PainelModelo: ObservableObject {
 
     func comecarVoz() {
         guard !gravador.gravando else { return }
+        if usaBiblioteca { GravadorJanela.shared.comecar(tipo: .voz); return }
         Task {
             do {
                 erro = nil
@@ -279,6 +312,7 @@ final class PainelModelo: ObservableObject {
     }
 
     func pararVoz() {
+        if usaBiblioteca { GravadorJanela.shared.parar(como: .voz); return }
         Task {
             guard let url = await gravador.parar() else { estado.entrar(.parado); return }
             processarVoz(url)
@@ -287,6 +321,12 @@ final class PainelModelo: ObservableObject {
 
     /// Transcreve um áudio e manda pro mesmo fluxo do Anotar, numa revisão só da nota de voz.
     func processarVoz(_ url: URL) {
+        if usaBiblioteca {
+            escolher(.voz)
+            texto = ""
+            Reunioes.shared.registrar(audio: url, tipo: "voz", titulo: "", duracao: gravador.acumulado, marcas: gravador.marcas, anotacoes: "")
+            return
+        }
         escolher(.voz)
         texto = ""
         revisoes[.voz] = nil
@@ -329,6 +369,10 @@ final class PainelModelo: ObservableObject {
 
     func comecarReuniao() {
         tituloReuniao = texto.trimmingCharacters(in: .whitespaces)
+        if usaBiblioteca {
+            GravadorJanela.shared.comecar(tipo: .reuniao, titulo: tituloReuniao)
+            return
+        }
         Task {
             do {
                 erro = nil
@@ -346,6 +390,14 @@ final class PainelModelo: ObservableObject {
     /// Para a gravação (ou usa um arquivo pronto), transcreve e monta a ata pra revisar.
     func encerrarReuniao(arquivo: URL? = nil) {
         if arquivo != nil { tituloReuniao = texto.trimmingCharacters(in: .whitespaces) }
+        if usaBiblioteca {
+            if let arquivo {
+                Reunioes.shared.registrar(audio: arquivo, tipo: "reuniao", titulo: tituloReuniao, duracao: 0, marcas: [], anotacoes: anotacoesReuniao)
+            } else {
+                GravadorJanela.shared.parar(como: .reuniao)
+            }
+            return
+        }
         revisoes[.reuniao] = nil
         executar(.transcrevendo) { [unowned self] vivo in
             let gravado: URL? = arquivo == nil ? await gravador.parar() : arquivo

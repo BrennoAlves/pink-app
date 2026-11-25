@@ -88,7 +88,7 @@ final class Radar: ObservableObject {
         let claude = Shell.resolver(Prefs.shared.claude)
         let prompt = """
         Hoje é \(Hoje.iso). Procure na web o último jogo do Corinthians já disputado até hoje e o próximo.
-        O Brenno é corinthiano doente. Escreva uma zoeira curta do Pink pra ele, um gambá vilão debochado: se perdeu, zoa;
+        O Brenno é corinthiano doente. Escreva uma zoeira curta do Pink pra ele, um ratinho vilão debochado: se perdeu, zoa;
         se ganhou, comemora com ele tirando onda; se empatou, provoca. Português do Brasil, sem emoji, sem travessão.
         Responda só JSON {"ultimo":"Corinthians 2 x 1 Palmeiras, 23/11, Brasileirão","resultado":"vitoria|empate|derrota","proximo":"adversário, data e campeonato","zoeira":"..."}
         """

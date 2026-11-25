@@ -29,7 +29,9 @@ struct Atalho: Codable, Equatable {
     var tecla: UInt32
     var mods: UInt32 // Carbon (optionKey, shiftKey, cmdKey, controlKey)
 
-    static let barra = Atalho(tecla: UInt32(kVK_ANSI_P), mods: UInt32(optionKey | shiftKey))
+    static let barra = Atalho(tecla: UInt32(kVK_Space), mods: UInt32(optionKey))
+    /// O atalho antigo da barra, trocado por ⌥Espaço em 2026-11-25.
+    static let barraAntiga = Atalho(tecla: UInt32(kVK_ANSI_P), mods: UInt32(optionKey | shiftKey))
     static let voz = Atalho(tecla: UInt32(kVK_ANSI_V), mods: UInt32(optionKey | shiftKey))
 
     var texto: String {
@@ -80,6 +82,18 @@ final class Prefs: ObservableObject {
     @Published var mascote: Bool { didSet { d.set(mascote, forKey: "mascote") } }
     @Published var atalhoBarra: Atalho { didSet { salvar(atalhoBarra, "atalhoBarra"); NotificationCenter.default.post(name: .atalhosMudaram, object: nil) } }
     @Published var atalhoVoz: Atalho { didSet { salvar(atalhoVoz, "atalhoVoz"); NotificationCenter.default.post(name: .atalhosMudaram, object: nil) } }
+    /// Pink fixo na Dock (app normal), além do ícone na barra de menu.
+    @Published var dock: Bool { didSet { d.set(dock, forKey: "dock") } }
+    /// Nomes que o whisper erra, separados por vírgula (Joana, Torre A 505, Horizonte...).
+    @Published var dicionario: String { didSet { d.set(dicionario, forKey: "dicionario") } }
+    /// Quantas vezes por dia o mascote pode aparecer sem ser chamado.
+    @Published var avisosPorDia: Int { didSet { d.set(avisosPorDia, forKey: "avisosPorDia") } }
+    @Published var boletimManha: Int { didSet { d.set(boletimManha, forKey: "boletimManha") } }   // hora
+    @Published var boletimTarde: Int { didSet { d.set(boletimTarde, forKey: "boletimTarde") } }
+    /// Perguntar se grava quando o Meet, Teams ou Zoom liga o microfone.
+    @Published var perguntarChamada: Bool { didSet { d.set(perguntarChamada, forKey: "perguntarChamada") } }
+    /// A Conversa responde em voz também.
+    @Published var falarRespostas: Bool { didSet { d.set(falarRespostas, forKey: "falarRespostas") } }
 
     private init() {
         let home = NSHomeDirectory()
@@ -91,6 +105,14 @@ final class Prefs: ObservableObject {
         mascote = d.bool(forKey: "mascote")
         atalhoBarra = Prefs.ler(d, "atalhoBarra") ?? .barra
         atalhoVoz = Prefs.ler(d, "atalhoVoz") ?? .voz
+        dock = d.object(forKey: "dock") as? Bool ?? true
+        dicionario = d.string(forKey: "dicionario") ?? ""
+        avisosPorDia = d.object(forKey: "avisosPorDia") as? Int ?? 3
+        boletimManha = d.object(forKey: "boletimManha") as? Int ?? 9
+        boletimTarde = d.object(forKey: "boletimTarde") as? Int ?? 18
+        perguntarChamada = d.object(forKey: "perguntarChamada") as? Bool ?? true
+        falarRespostas = d.bool(forKey: "falarRespostas")
+        if atalhoBarra == .barraAntiga { atalhoBarra = .barra; salvar(.barra, "atalhoBarra") }
     }
 
     private func salvar(_ a: Atalho, _ k: String) { d.set(try? JSONEncoder().encode(a), forKey: k) }
