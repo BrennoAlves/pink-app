@@ -152,7 +152,7 @@ final class ClaudeCLI: ConsultaIA {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: Shell.resolver(claude))
         p.arguments = [
-            "-p",
+            "-p", "--model", Prefs.shared.modeloIA,
             "--output-format", "stream-json", "--verbose", "--include-partial-messages",
             "--tools", "",
             "--mcp-config", mcpJSON, "--strict-mcp-config",

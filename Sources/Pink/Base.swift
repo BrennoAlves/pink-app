@@ -94,6 +94,8 @@ final class Prefs: ObservableObject {
     @Published var perguntarChamada: Bool { didSet { d.set(perguntarChamada, forKey: "perguntarChamada") } }
     /// A Conversa responde em voz também.
     @Published var falarRespostas: Bool { didSet { d.set(falarRespostas, forKey: "falarRespostas") } }
+    /// Modelo das respostas, atas e fichas do Pink. Sonnet por padrão; o Opus custa umas 3 vezes mais.
+    @Published var modeloIA: String { didSet { d.set(modeloIA, forKey: "modeloIA") } }
 
     private init() {
         let home = NSHomeDirectory()
@@ -112,6 +114,7 @@ final class Prefs: ObservableObject {
         boletimTarde = d.object(forKey: "boletimTarde") as? Int ?? 18
         perguntarChamada = d.object(forKey: "perguntarChamada") as? Bool ?? true
         falarRespostas = d.bool(forKey: "falarRespostas")
+        modeloIA = d.string(forKey: "modeloIA") ?? "sonnet"
         if atalhoBarra == .barraAntiga { atalhoBarra = .barra; salvar(.barra, "atalhoBarra") }
     }
 

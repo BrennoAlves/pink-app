@@ -151,7 +151,7 @@ struct CamposAta: View {
             Campo(rotulo: "resumo", texto: campo(\.resumo), linhas: true)
             Campo(rotulo: "decisões", texto: campo(\.decisoes), linhas: true)
             if let u = r.ata?.gravada {
-                Button("Abrir a ata") { NSWorkspace.shared.open(u) }.buttonStyle(.link).font(.system(size: 12))
+                Button("Abrir a ata") { NSWorkspace.shared.open(u) }.buttonStyle(LinkPink()).font(.system(size: 12, weight: .medium))
             }
         }
     }
@@ -168,11 +168,16 @@ struct CartaoItem: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Toggle("", isOn: $item.selecionado)
-                .toggleStyle(.checkbox)
-                .labelsHidden()
-                .disabled(item.gravado)
-                .padding(.top, 3)
+            Button { item.selecionado.toggle() } label: {
+                Image(systemName: "checkmark").font(.system(size: 10, weight: .heavy))
+                    .foregroundStyle(item.selecionado || item.gravado ? Color.white : Color.clear)
+                    .frame(width: 20, height: 20)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(item.gravado ? Color.green : (item.selecionado ? Tema.rosa : Tema.sutil(esquema))))
+            }
+            .buttonStyle(Apertar())
+            .disabled(item.gravado)
+            .help(item.gravado ? "Já gravado" : (item.selecionado ? "Vai ser gravado" : "Fica de fora"))
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     Text(item.tipo == .fato ? "fato" : "pendência")
@@ -180,8 +185,8 @@ struct CartaoItem: View {
                         .foregroundStyle(item.tipo == .pendencia ? .white : Tema.tinta(esquema).opacity(0.7))
                         .padding(.horizontal, 7).padding(.vertical, 2)
                         .background(Capsule().fill(item.tipo == .pendencia ? Tema.rosa : Tema.sutil(esquema)))
-                    Button("trocar tipo") { item.trocarTipo() }
-                        .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(.secondary)
+                    Button(item.tipo == .fato ? "virar pendência" : "virar fato") { item.trocarTipo() }
+                        .buttonStyle(LinkPink()).font(.system(size: 11, weight: .medium))
                         .disabled(item.gravado)
                     Spacer()
                     situacao
@@ -502,9 +507,9 @@ struct VistaDrive: View {
                 Titulo(t: "\(m.drive.count) arquivos")
                 ForEach(m.drive) { d in
                     VStack(alignment: .leading, spacing: 2) {
-                        Linha(letra: letra(d), titulo: d.nome, sub: d.detalhe, atalho: d.link.isEmpty ? "" : "abrir ↗")
+                        Linha(letra: letra(d), titulo: d.nome, sub: VistaDrive.detalhe(d.detalhe), atalho: d.link.isEmpty ? "" : "abrir")
                         if !d.resumo.isEmpty {
-                            Text(d.resumo).font(.system(size: 11.5)).foregroundStyle(.secondary).padding(.leading, 45).lineLimit(2)
+                            Text(d.resumo).font(.system(size: 11.5)).foregroundStyle(.secondary).padding(.leading, 45).padding(.trailing, 8).lineLimit(2)
                         }
                     }
                     .onTapGesture { if let u = URL(string: d.link) { NSWorkspace.shared.open(u) } }
@@ -512,6 +517,18 @@ struct VistaDrive: View {
             }
         }
     }
+    /// "[pdf, 2026-06-08] 07. ADITIVOS/(Torre A) 404" vira "pdf  ·  08/06/26  ·  07. ADITIVOS/(Torre A) 404".
+    static func detalhe(_ s: String) -> String {
+        guard s.hasPrefix("["), let fim = s.firstIndex(of: "]") else { return s }
+        let dentro = s[s.index(after: s.startIndex)..<fim].split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        let pasta = s[s.index(after: fim)...].trimmingCharacters(in: .whitespaces)
+        var p: [String] = []
+        if let t = dentro.first { p.append(t) }
+        if dentro.count > 1 { p.append(dataCurta(dentro[1])) }
+        if !pasta.isEmpty { p.append(pasta) }
+        return p.joined(separator: "  ·  ")
+    }
+
     func letra(_ d: DriveItem) -> String {
         let l = d.detalhe.lowercased()
         if l.contains("pdf") { return "P" }
@@ -532,11 +549,24 @@ struct VistaPendencias: View {
             HStack {
                 Titulo(t: m.carregandoPendencias && lista.isEmpty ? "Carregando..." : "\(lista.count) pendências")
                 Spacer()
-                Button("hoje") { m.texto = "hoje"; m.carregarPendencias() }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(Tema.rosa)
-                Button("todas") { m.texto = ""; m.carregarPendencias() }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(.secondary)
+                filtro("hoje", ativo: m.texto.trimmingCharacters(in: .whitespaces).lowercased() == "hoje") { m.texto = "hoje"; m.carregarPendencias() }
+                filtro("todas", ativo: m.texto.trimmingCharacters(in: .whitespaces).isEmpty) { m.texto = ""; m.carregarPendencias() }
             }
             ForEach(lista) { p in LinhaPendencia(p: p) }
+            if lista.isEmpty && !m.carregandoPendencias {
+                Text("Nada aqui. Ou tá tudo em dia, ou alguém tá escondendo o jogo.").font(.system(size: 13)).foregroundStyle(.secondary).padding(.horizontal, 8)
+            }
         }
+    }
+
+    func filtro(_ t: String, ativo: Bool, _ acao: @escaping () -> Void) -> some View {
+        Button(action: acao) {
+            Text(t).font(.system(size: 11.5, weight: .medium))
+                .padding(.horizontal, 9).padding(.vertical, 3)
+                .background(Capsule().fill(ativo ? Tema.rosa : Tema.sutil(esquema)))
+                .foregroundStyle(ativo ? Color.white : Tema.tinta(esquema).opacity(0.8))
+        }
+        .buttonStyle(Apertar())
     }
 }
 
@@ -548,33 +578,45 @@ struct LinhaPendencia: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 11) {
-                Quadradinho(letra: p.status == "aguardando" ? "E" : "A", destaque: p.atrasada)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(p.titulo).font(.system(size: 13.5, weight: .medium)).lineLimit(2)
-                    Text([p.com.isEmpty ? nil : "com \(p.com)", p.status, p.cobrar.isEmpty ? nil : "cobrar \(p.cobrar)"]
-                        .compactMap { $0 }.joined(separator: " · "))
-                        .font(.system(size: 11.5)).foregroundStyle(p.atrasada ? Tema.rosa : .secondary)
+                Inicial(nome: nomesBonitos(p.com).isEmpty ? p.titulo : nomesBonitos(p.com), destaque: p.atrasada)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(p.titulo).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Tema.tinta(esquema)).lineLimit(2)
+                    HStack(spacing: 6) {
+                        if !p.com.isEmpty { Text(nomesBonitos(p.com)).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1) }
+                        if p.status == "aguardando" { Chip(texto: "aguardando") }
+                        if !p.cobrar.isEmpty { Chip(texto: "cobrar " + dataCurta(p.cobrar), cor: p.atrasada ? Tema.rosa : .secondary) }
+                        if m.cobradas.contains(p.id) { Chip(texto: "cobrado agora", cor: .green) }
+                    }
                     if !p.proximo.isEmpty {
-                        Text("próximo \(p.proximo)").font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(3)
+                        Text(semAspas(p.proximo)).font(.system(size: 12)).foregroundStyle(Tema.tinta(esquema).opacity(0.7)).lineLimit(aberta ? 6 : 2)
                     }
                 }
                 Spacer(minLength: 6)
             }
-            HStack(spacing: 6) {
-                Spacer().frame(width: 30)
-                BotaoPink(titulo: m.cobradas.contains(p.id) ? "cobrado" : "cobrei") { m.cobrei(p) }
-                    .disabled(m.cobradas.contains(p.id))
-                BotaoPink(titulo: "rascunho de cobrança") { m.rascunho(p) }
-                BotaoPink(titulo: m.confirmando == p.id ? "confirmar, resolvida?" : "resolvida", primario: m.confirmando == p.id) { m.resolvida(p) }
-                Button { m.abrirNota(p.id) } label: { Image(systemName: "arrow.up.right.square") }
-                    .buttonStyle(.plain).foregroundStyle(.secondary).help("Abrir a nota")
+            .overlay(alignment: .topTrailing) {
+                if aberta {
+                    HStack(spacing: 5) {
+                        BotaoPink(titulo: m.cobradas.contains(p.id) ? "Cobrado" : "Cobrei", primario: !m.cobradas.contains(p.id)) { m.cobrei(p) }
+                            .disabled(m.cobradas.contains(p.id))
+                        BotaoPink(titulo: "Rascunho") { m.rascunho(p) }.help("Escreve a cobrança pra você copiar")
+                        BotaoPink(titulo: m.confirmando == p.id ? "Resolvida mesmo?" : "Resolvida", primario: m.confirmando == p.id) { m.resolvida(p) }
+                        Button { m.abrirNota(p.id) } label: {
+                            Image(systemName: "arrow.up.forward").font(.system(size: 11, weight: .bold)).foregroundStyle(Tema.tinta(esquema).opacity(0.75))
+                                .frame(width: 26, height: 26).background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Tema.sutil(esquema)))
+                        }
+                        .buttonStyle(Apertar()).help("Abrir a nota")
+                    }
+                    .padding(.leading, 28)
+                    .background(LinearGradient(stops: [.init(color: fundoHover.opacity(0), location: 0), .init(color: fundoHover, location: 0.12)],
+                                               startPoint: .leading, endPoint: .trailing))
+                    .transition(.opacity)
+                }
             }
-            .opacity(hover || m.confirmando == p.id || m.rascunhos[p.id] != nil ? 1 : 0.55)
             if let r = m.rascunhos[p.id] {
                 HStack(alignment: .top) {
                     Text(r.isEmpty ? "Escrevendo..." : r).font(.system(size: 12.5)).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    BotaoPink(titulo: "copiar") { m.copiar(r) }.disabled(r.isEmpty)
+                    BotaoPink(titulo: "Copiar", primario: !r.isEmpty) { m.copiar(r) }.disabled(r.isEmpty)
                 }
                 .padding(8)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Tema.rosa.opacity(0.08)))
@@ -582,7 +624,14 @@ struct LinhaPendencia: View {
             }
         }
         .padding(.horizontal, 8).padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(hover ? Tema.sutil(esquema) : .clear))
-        .onHover { hover = $0 }
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(aberta ? fundoHover : .clear))
+        .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
     }
+
+    /// Botões aparecem com o mouse em cima, ou enquanto tem confirmação ou rascunho aberto.
+    var aberta: Bool { hover || m.confirmando == p.id || m.rascunhos[p.id] != nil || LinhaPendencia.abertaDeTeste == p.id }
+    /// Só pros testes de foto: força uma linha aberta sem precisar do mouse.
+    static var abertaDeTeste: String?
+    /// Cor cheia (sem transparência) pra faixa de botões cobrir o título por baixo.
+    var fundoHover: Color { esquema == .dark ? Color(red: 0.172, green: 0.168, blue: 0.179) : Color(red: 0.935, green: 0.931, blue: 0.928) }
 }

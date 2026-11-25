@@ -93,7 +93,7 @@ final class Radar: ObservableObject {
         Responda só JSON {"ultimo":"Corinthians 2 x 1 Palmeiras, 23/11, Brasileirão","resultado":"vitoria|empate|derrota","proximo":"adversário, data e campeonato","zoeira":"..."}
         """
         Task {
-            let s = await Shell.rodar(claude, ["-p", prompt, "--output-format", "text", "--tools", "WebSearch", "--allowedTools", "WebSearch",
+            let s = await Shell.rodar(claude, ["-p", prompt, "--model", "sonnet", "--output-format", "text", "--tools", "WebSearch", "--allowedTools", "WebSearch",
                                                "--mcp-config", #"{"mcpServers":{}}"#, "--strict-mcp-config", "--no-session-persistence"],
                                       cwd: NSHomeDirectory())
             guard s.ok, let j = primeiroObjetoJSON(s.out), var f = try? JSONDecoder().decode(Futebol.self, from: Data(j.utf8)) else { return }

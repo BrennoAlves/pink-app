@@ -420,6 +420,33 @@ func dataPorExtenso(_ d: Date = Date()) -> String {
     return s.prefix(1).uppercased() + s.dropFirst()
 }
 
+/// "2026-11-25" vira "hoje", "amanhã", "ontem" ou "25/11".
+func dataCurta(_ iso: String, hoje: Date = Date()) -> String {
+    let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"; df.locale = Locale(identifier: "pt_BR")
+    guard let d = df.date(from: String(iso.prefix(10))) else { return iso }
+    let cal = Calendar.current
+    let dias = cal.dateComponents([.day], from: cal.startOfDay(for: hoje), to: cal.startOfDay(for: d)).day ?? 0
+    switch dias {
+    case 0: return "hoje"
+    case 1: return "amanhã"
+    case -1: return "ontem"
+    default: return Hoje.formatar(d, cal.component(.year, from: d) == cal.component(.year, from: hoje) ? "dd/MM" : "dd/MM/yy")
+    }
+}
+
+/// Tira as aspas que às vezes vêm em volta do próximo passo.
+func semAspas(_ s: String) -> String {
+    var t = s.trimmingCharacters(in: .whitespaces)
+    let aspas: Set<Character> = ["\"", "“", "”", "'"]
+    if t.count > 1, let a = t.first, let b = t.last, aspas.contains(a), aspas.contains(b) { t = String(t.dropFirst().dropLast()) }
+    return t
+}
+
+/// "Bruno Gomes,Otávio" vira "Bruno Gomes, Otávio".
+func nomesBonitos(_ com: String) -> String {
+    com.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: ", ")
+}
+
 func ehPessoa(_ nome: String) -> Bool {
     let base = Prefs.shared.cofre + "/Pessoas/"
     return FileManager.default.fileExists(atPath: base + nome + ".md") || FileManager.default.fileExists(atPath: base + "Provisórias/" + nome + ".md")

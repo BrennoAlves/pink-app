@@ -61,7 +61,8 @@ final class Painel: NSObject, NSWindowDelegate {
 
     func alternar() { visivel ? esconder() : mostrar() }
 
-    func mostrar(_ modo: Modo? = nil) {
+    /// `semFoco` é só pras fotos de teste: aparece sem ativar o app nem pegar o teclado de quem está digitando.
+    func mostrar(_ modo: Modo? = nil, semFoco: Bool = false) {
         if janela == nil { montar() }
         if let modo { PainelModelo.shared.escolher(modo) }
         let tela = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main ?? NSScreen.screens[0]
@@ -73,9 +74,14 @@ final class Painel: NSObject, NSWindowDelegate {
         altura = min(altura, PainelModelo.shared.alturaMax)
         let cima = topo - altura < v.minY + 20 ? min(v.maxY - 20, v.minY + 20 + altura) : topo
         janela.setFrame(NSRect(x: v.midX - largura / 2, y: cima - altura, width: largura, height: altura), display: true)
-        NSApp.activate(ignoringOtherApps: true)
-        janela.makeKeyAndOrderFront(nil)
-        PainelModelo.shared.foco += 1
+        if semFoco {
+            fixo = true
+            janela.orderFrontRegardless()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+            janela.makeKeyAndOrderFront(nil)
+            PainelModelo.shared.foco += 1
+        }
         Estado.shared.atualizarPendencias()
     }
 
@@ -215,6 +221,14 @@ struct PainelRaiz: View {
                 .onChange(of: m.texto) { _, novo in
                     if novo.isEmpty == false && m.inicio && m.selecao >= Modo.allCases.count { m.selecao = m.modo.rawValue }
                 }
+            if !(m.rodando || Gravador.shared.gravando) {
+                Button { Painel.shared.esconder(); JanelaApp.shared.mostrar() } label: {
+                    Image(systemName: "macwindow").font(.system(size: 12, weight: .semibold)).foregroundStyle(Tema.tinta(esquema).opacity(0.7))
+                        .frame(width: 26, height: 26).background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Tema.sutil(esquema)))
+                }
+                .buttonStyle(Apertar())
+                .help("Abrir o Pink (a janela com Hoje, Reuniões, Pessoas...)")
+            }
             if m.rodando || Gravador.shared.gravando {
                 Button { m.cancelar() } label: {
                     HStack(spacing: 5) {
@@ -302,12 +316,14 @@ struct Linha: View {
     var atalho: String = ""
     var selecionada = false
     var atencao = false
+    var linhas = 1
     @Environment(\.colorScheme) var esquema
     var body: some View {
         HStack(spacing: 11) {
             Quadradinho(letra: letra, destaque: atencao)
             VStack(alignment: .leading, spacing: 1) {
-                Text(titulo).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Tema.tinta(esquema)).lineLimit(1)
+                Text(titulo).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Tema.tinta(esquema)).lineLimit(linhas)
+                    .fixedSize(horizontal: false, vertical: true)
                 if !sub.isEmpty { Text(sub).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1) }
             }
             Spacer(minLength: 8)
@@ -358,8 +374,23 @@ struct ListaInicio: View {
     @ObservedObject var m = PainelModelo.shared
     @ObservedObject var estado = Estado.shared
     @ObservedObject var radar = Radar.shared
+    @ObservedObject var reunioes = Reunioes.shared
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
+            if !reunioes.esperando.isEmpty || !reunioes.processando.isEmpty {
+                Titulo(t: "Esperando você")
+                ForEach(reunioes.lista.filter { reunioes.processando.contains($0.base) }) { g in
+                    Linha(letra: g.ehReuniao ? "R" : "V", titulo: g.nomeVisivel,
+                          sub: (g.situacao == .transcrevendo ? "transcrevendo" : "montando") + (g.andamento.map { ", " + $0.texto } ?? ""))
+                        .onTapGesture { Painel.shared.esconder(); JanelaApp.shared.mostrar(.reunioes, gravacao: g.base) }
+                }
+                ForEach(reunioes.esperando) { g in
+                    Linha(letra: g.ehReuniao ? "R" : "V", titulo: g.nomeVisivel, sub: g.ehReuniao ? "ata pronta pra revisar" : "itens prontos pra revisar",
+                          atalho: "revisar", atencao: true)
+                        .onTapGesture { Painel.shared.esconder(); JanelaApp.shared.mostrar(.reunioes, gravacao: g.base) }
+                }
+                Spacer().frame(height: 6)
+            }
             if !radar.aniversarios.isEmpty || radar.futebol != nil {
                 Titulo(t: "Radar")
                 ForEach(radar.aniversarios) { a in
@@ -367,8 +398,8 @@ struct ListaInicio: View {
                         .onTapGesture { m.escolher(.ficha); m.texto = "aniversário de \(a.nome)"; m.enviar() }
                 }
                 if let f = radar.futebol {
-                    Linha(letra: "C", titulo: f.zoeira, sub: [f.ultimo, f.proximo.isEmpty ? "" : "próximo \(f.proximo)"].filter { !$0.isEmpty }.joined(separator: " · "),
-                          atencao: f.resultado == "derrota")
+                    Linha(letra: "T", titulo: f.zoeira, sub: [f.ultimo, f.proximo.isEmpty ? "" : "próximo \(f.proximo)"].filter { !$0.isEmpty }.joined(separator: " · "),
+                          atencao: f.resultado == "derrota", linhas: 2)
                 }
                 Spacer().frame(height: 6)
             }
@@ -382,8 +413,9 @@ struct ListaInicio: View {
             if !estado.cobrarHoje.isEmpty {
                 Titulo(t: "Cobrar hoje").padding(.top, 6)
                 ForEach(Array(estado.cobrarHoje.prefix(5).enumerated()), id: \.element.id) { i, p in
-                    Linha(letra: "!", titulo: p.titulo, sub: [p.com, p.proximo].filter { !$0.isEmpty }.joined(separator: " · "),
-                          atalho: p.cobrar, selecionada: m.selecao == Modo.allCases.count + i, atencao: true)
+                    Linha(letra: String(nomesBonitos(p.com).prefix(1)).uppercased().isEmpty ? "!" : String(nomesBonitos(p.com).prefix(1)).uppercased(),
+                          titulo: p.titulo, sub: [nomesBonitos(p.com), semAspas(p.proximo)].filter { !$0.isEmpty }.joined(separator: "  ·  "),
+                          atalho: dataCurta(p.cobrar), selecionada: m.selecao == Modo.allCases.count + i, atencao: true)
                         .onTapGesture { m.escolher(.pendencias); m.texto = p.titulo }
                         .onHover { if $0 { m.selecao = Modo.allCases.count + i } }
                 }

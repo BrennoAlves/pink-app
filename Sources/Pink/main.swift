@@ -149,9 +149,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch u.host {
         case "abrir":
             let modo = Modo.pelo(nome: q["modo"] ?? "")
-            Painel.shared.mostrar(modo)
+            let semFoco = AppDelegate.ganchosDeTeste && q["foco"] == "0"
+            Painel.shared.mostrar(modo, semFoco: semFoco)
             guard AppDelegate.ganchosDeTeste else { return }
-            Painel.shared.fixo = q["fixo"] == "1"
+            if q["fechar"] == "1" { Painel.shared.esconder(); return }
+            Painel.shared.fixo = semFoco || q["fixo"] == "1"
             if let t = q["texto"] { if modo == .colar { m.colado = t } else { m.texto = t } }
             if q["enviar"] == "1" { m.enviar() }
         case "pendencias":
@@ -165,6 +167,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func ganchoDeTeste(_ nome: String, _ q: [String: String]) {
         let m = PainelModelo.shared
         switch nome {
+        case "descartar":
+            // joga fora a revisão que está aberta na barra (pra limpar depois de um teste)
+            m.descartar(m.modo)
+        case "pendencia-aberta":
+            // mostra os botões da n-ésima pendência, como se o mouse estivesse em cima
+            let lista = m.pendenciasFiltradas
+            let n = Int(q["n"] ?? "") ?? -1
+            LinhaPendencia.abertaDeTeste = lista.indices.contains(n) ? lista[n].id : nil
+            m.objectWillChange.send()
         case "voz-arquivo", "reuniao-arquivo":
             // só áudio que já está na pasta de áudios (a transcrição grava o .txt do lado)
             guard let c = q["caminho"], let url = AppDelegate.dentroDosAudios(c) else { return }

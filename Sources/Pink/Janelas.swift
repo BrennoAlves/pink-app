@@ -556,6 +556,14 @@ struct PreferenciasVista: View {
                 }
                 Toggle("Conversa responde em voz", isOn: $p.falarRespostas)
             }
+            Section("Inteligência") {
+                Picker("Modelo das respostas e atas", selection: $p.modeloIA) {
+                    Text("Haiku (mais barato)").tag("haiku")
+                    Text("Sonnet (recomendado)").tag("sonnet")
+                    Text("Opus (mais caro)").tag("opus")
+                }
+                Text("Vale pra perguntas, atas, fichas e rascunhos. O Sonnet custa cerca de um terço do Opus.").font(.caption).foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
         .onAppear { perm.atualizar() }
