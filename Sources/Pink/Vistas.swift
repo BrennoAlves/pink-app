@@ -28,7 +28,7 @@ struct VistaPerguntar: View {
 /// [[Nome|apelido]] vira só o nome, em rosa.
 func textoBonito(_ s: String) -> AttributedString {
     var saida = AttributedString()
-    var resto = Substring(s)
+    var resto = Substring(limparResposta(s).texto)
     while let a = resto.range(of: "[["), let b = resto[a.upperBound...].range(of: "]]") {
         saida += markdownLeve(String(resto[..<a.lowerBound]))
         let dentro = String(resto[a.upperBound..<b.lowerBound])
@@ -224,12 +224,31 @@ struct Campo: View {
 
 // MARK: 3 Voz
 
+struct AvisoMicrofone: View {
+    @ObservedObject var perm = Permissoes.shared
+    var body: some View {
+        if perm.microfone != .liberado {
+            HStack(spacing: 10) {
+                Image(systemName: "mic.slash").foregroundStyle(Tema.rosa)
+                Text(perm.microfone == .negado ? "O microfone está bloqueado pro Pink." : "O Pink ainda não pediu o microfone.")
+                    .font(.system(size: 12.5))
+                Spacer()
+                BotaoPink(titulo: perm.microfone == .negado ? "Abrir Ajustes" : "Liberar microfone", primario: true) { perm.pedirMicrofone() }
+            }
+            .padding(9)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Tema.rosa.opacity(0.1)))
+            .onAppear { perm.atualizar() }
+        }
+    }
+}
+
 struct VistaVoz: View {
     @ObservedObject var m = PainelModelo.shared
     @ObservedObject var g = Gravador.shared
     @ObservedObject var estado = Estado.shared
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            AvisoMicrofone()
             HStack(spacing: 12) {
                 BotaoGravar(gravando: g.gravando) { m.alternarVoz() }
                 if g.gravando {
@@ -308,6 +327,7 @@ struct VistaReuniao: View {
     @Environment(\.colorScheme) var esquema
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            AvisoMicrofone()
             HStack(spacing: 12) {
                 BotaoGravar(gravando: g.gravando) { m.alternarReuniao() }
                     .disabled(m.rodando && !g.gravando)

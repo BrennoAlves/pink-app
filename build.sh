@@ -48,7 +48,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-codesign --force --deep -s - "$APP"
+# identidade fixa pelo bundle id: o macOS não esquece a permissão do microfone a cada recompilação
+codesign --force --deep -s - -r='designated => identifier "br.com.f2r.pink"' "$APP"
 
 DEST="$HOME/Applications/Pink.app"
 mkdir -p "$HOME/Applications"

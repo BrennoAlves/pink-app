@@ -35,6 +35,8 @@ final class Gravador: NSObject, ObservableObject {
     /// Começa a gravar. `sufixo` é "voz" ou "reuniao".
     func comecar(sufixo: String, pedacos: Bool) async throws {
         guard await permissao() else {
+            Permissoes.shared.atualizar()
+            if Permissoes.shared.microfone == .negado { Permissoes.shared.abrirAjustesMicrofone() }
             throw NSError(domain: "pink", code: 1, userInfo: [NSLocalizedDescriptionKey: "Sem acesso ao microfone. Libere em Ajustes do Sistema, Privacidade, Microfone."])
         }
         try FileManager.default.createDirectory(atPath: Prefs.shared.audios, withIntermediateDirectories: true)

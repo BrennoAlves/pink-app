@@ -32,6 +32,11 @@ final class MenuBarra: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         let e = Estado.shared
+        Permissoes.shared.atualizar()
+        if Permissoes.shared.microfone != .liberado {
+            menu.addItem(acao("Liberar o microfone...", #selector(liberarMicrofone)))
+            menu.addItem(.separator())
+        }
         let total = e.pendenciasAbertas.map { "\($0) pendências abertas" } ?? "Pendências"
         menu.addItem(acao(total, #selector(abrirPendencias)))
         if !e.cobrarHoje.isEmpty {
@@ -73,6 +78,7 @@ final class MenuBarra: NSObject, NSMenuDelegate {
     }
     @objc func abrirModo(_ s: NSMenuItem) { Painel.shared.mostrar(Modo(rawValue: s.tag)) }
     @objc func alternarMascote() { Prefs.shared.mascote.toggle(); Mascote.shared.atualizar() }
+    @objc func liberarMicrofone() { Permissoes.shared.pedirMicrofone() }
     @objc func preferencias() { AppDelegate.shared?.abrirPreferencias() }
     @objc func sair() { NSApp.terminate(nil) }
 }
@@ -177,11 +183,23 @@ struct Triangulo: Shape {
 
 struct PreferenciasVista: View {
     @ObservedObject var p = Prefs.shared
+    @ObservedObject var perm = Permissoes.shared
     @State private var aoIniciar = SMAppService.mainApp.status == .enabled
     @State private var erroLogin: String?
 
     var body: some View {
         Form {
+            Section("Permissões") {
+                LabeledContent("Microfone") {
+                    HStack {
+                        Text(perm.texto).foregroundStyle(perm.microfone == .liberado ? Color.secondary : Tema.rosa)
+                        if perm.microfone == .naoPedido { Button("Pedir acesso") { perm.pedirMicrofone() } }
+                        if perm.microfone == .negado { Button("Abrir Ajustes") { perm.abrirAjustesMicrofone() } }
+                    }
+                }
+                Text("É a única permissão que o Pink usa, pra gravar nota de voz e reunião.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("Atalhos") {
                 LabeledContent("Barra de comando") { GravadorAtalho(atalho: $p.atalhoBarra) }
                 LabeledContent("Nota de voz (segura)") { GravadorAtalho(atalho: $p.atalhoVoz) }
@@ -206,6 +224,7 @@ struct PreferenciasVista: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear { perm.atualizar() }
         .frame(width: 520)
         .fixedSize(horizontal: false, vertical: true)
     }

@@ -21,12 +21,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         a.instalar()
 
         Estado.shared.atualizarPendencias()
+        // o macOS só lista o Pink em Microfone depois que ele pede; pede logo ao abrir
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { Permissoes.shared.pedirSeNuncaPediu() }
         relogio = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { _ in
             Task { @MainActor in Estado.shared.atualizarPendencias() }
         }
         NotificationCenter.default.addObserver(forName: .pendenciasMudaram, object: nil, queue: .main) { _ in
             Task { @MainActor in Estado.shared.atualizarPendencias() }
         }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        Permissoes.shared.atualizar()
     }
 
     func abrirPreferencias() {

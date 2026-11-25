@@ -125,7 +125,9 @@ enum Prompts {
         Pergunta do Brenno
         \(q)
 
-        Procure no cérebro e responda em até 6 frases. Cite as notas usadas como [[Nome]].
+        Procure no cérebro e responda em até 6 frases curtas, em texto corrido, direto ao ponto.
+        Marque com [[Nome]] só as pessoas, unidades e notas quando o nome aparece na frase. Não cite fonte no meio do texto.
+        Na última linha, sozinha, escreva FONTES e as notas que você usou, tipo FONTES [[Reuniões fixas]] [[Grupos de WhatsApp]]. Essa linha o Brenno não vê, vira botão.
         """
     }
 

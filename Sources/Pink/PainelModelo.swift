@@ -141,13 +141,13 @@ final class PainelModelo: ObservableObject {
             do {
                 let r = try await IA.shared.rodar(Prompts.perguntar(q), aoTexto: { [weak self] t in
                     self?.resposta = t
-                    self?.notas = notasCitadas(t)
+                    self?.notas = notasDaResposta(t)
                     if Estado.shared.fase != .pensando { Estado.shared.entrar(.pensando) }
                 }, aoFerramenta: { _ in Estado.shared.entrar(.buscando) })
                 resposta = r.trimmingCharacters(in: .whitespacesAndNewlines)
-                notas = notasCitadas(r)
+                notas = notasDaResposta(r)
                 rodando = false
-                estado.entrar(.sucesso, resultado: resposta)
+                estado.entrar(.sucesso, resultado: limparResposta(resposta).texto)
             } catch { falhar(error) }
         }
     }

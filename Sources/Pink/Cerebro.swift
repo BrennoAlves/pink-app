@@ -200,3 +200,56 @@ func notasCitadas(_ texto: String) -> [String] {
     }
     return achadas
 }
+
+private let cachoDeLinks = try! NSRegularExpression(pattern: #"[ \t]*\[\[[^\]]+\]\](?:[ \t,;]*\[\[[^\]]+\]\])+"#)
+private let linkFonteNoFim = try! NSRegularExpression(pattern: #"(?<=[\p{L}\p{N}\)])[ \t]+\[\[([^\]|]+)(?:\|[^\]]+)?\]\](?=[ \t]*(?:[.!?]|$))"#, options: [.anchorsMatchLines])
+
+/// Separa o texto que o Brenno lê das notas de fonte.
+/// Tira a linha FONTES, cachos de links sem texto no meio ("[[A]] [[B]]") e link de fonte grudado
+/// no fim da frase quando o mesmo nome já apareceu em texto normal ali antes.
+func limparResposta(_ bruto: String) -> (texto: String, fontes: [String]) {
+    var fontes: [String] = []
+    var linhas: [String] = []
+    for l in bruto.components(separatedBy: "\n") {
+        let t = l.trimmingCharacters(in: .whitespaces)
+        let semMarca = t.replacingOccurrences(of: "*", with: "")
+        if semMarca.uppercased().hasPrefix("FONTES") || semMarca.uppercased().hasPrefix("FONTE ") || semMarca.uppercased().hasPrefix("NOTAS ") {
+            fontes += notasCitadas(t)
+            continue
+        }
+        linhas.append(l)
+    }
+    var texto = linhas.joined(separator: "\n")
+
+    // cacho "[[A]] [[B]]" nunca é frase: vira fonte
+    let ns = texto as NSString
+    for m in cachoDeLinks.matches(in: texto, range: NSRange(location: 0, length: ns.length)).reversed() {
+        fontes += notasCitadas(ns.substring(with: m.range))
+        texto = (texto as NSString).replacingCharacters(in: m.range, with: "")
+    }
+    // link solto no fim da frase, logo depois de uma palavra comum ("... e Caio [[Marina Duarte]].") é fonte.
+    // Depois de conector ("com [[Otávio]].") é parte da frase e fica.
+    let conectores: Set<String> = ["com", "e", "pro", "pra", "para", "por", "o", "a", "os", "as", "do", "da", "dos", "das",
+                                   "no", "na", "nos", "nas", "de", "ao", "à", "pelo", "pela", "que", "é", "ou", "nem",
+                                   "não", "sem", "sobre", "entre", "até", "como", "quem", "seu", "sua", "um", "uma", "tipo"]
+    let ns2 = texto as NSString
+    for m in linkFonteNoFim.matches(in: texto, range: NSRange(location: 0, length: ns2.length)).reversed() {
+        let antes = ns2.substring(to: m.range.location)
+        let palavra = antes.split(whereSeparator: { $0 == " " || $0 == "\t" }).last.map { String($0).lowercased() } ?? ""
+        guard !palavra.isEmpty, !conectores.contains(palavra) else { continue }
+        fontes.append(ns2.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespaces))
+        texto = (texto as NSString).replacingCharacters(in: m.range, with: "")
+    }
+    texto = texto.replacingOccurrences(of: #"[ \t]+([.,;!?])"#, with: "$1", options: .regularExpression)
+    texto = texto.replacingOccurrences(of: #"[ \t]{2,}"#, with: " ", options: .regularExpression)
+    var vistas = Set<String>()
+    fontes = fontes.filter { vistas.insert($0.lowercased()).inserted }
+    return (texto.trimmingCharacters(in: .whitespacesAndNewlines), fontes)
+}
+
+/// Notas pros botões: primeiro as citadas no texto, depois as fontes.
+func notasDaResposta(_ bruto: String) -> [String] {
+    let r = limparResposta(bruto)
+    var vistas = Set<String>()
+    return (notasCitadas(r.texto) + r.fontes).filter { vistas.insert($0.lowercased()).inserted }
+}
