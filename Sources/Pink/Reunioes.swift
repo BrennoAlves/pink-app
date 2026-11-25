@@ -55,12 +55,13 @@ final class Reunioes: ObservableObject {
                    modelo: String = "Geral", processar: Bool = true) -> Gravacao {
         let base = audio.deletingPathExtension().lastPathComponent
         var g = gravacao(base) ?? Gravacao(base: base, tipo: tipo, criada: Gravacao.dataDoNome(base) ?? Date())
+        // registrar de novo um áudio que já está na biblioteca não apaga o que ela sabe dele
         g.tipo = tipo
-        g.titulo = titulo
-        g.duracao = duracao
-        g.marcas = marcas
-        g.anotacoes = anotacoes
-        g.modelo = modelo
+        if !titulo.isEmpty { g.titulo = titulo }
+        if duracao > 0 { g.duracao = duracao }
+        if !marcas.isEmpty { g.marcas = marcas }
+        if !anotacoes.isEmpty { g.anotacoes = anotacoes }
+        if modelo != "Geral" || g.modelo.isEmpty { g.modelo = modelo }
         g.situacao = .gravada
         guardar(g)
         if processar { self.processar(base) }
