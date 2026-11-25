@@ -202,10 +202,20 @@ final class DetectorChamada: ObservableObject {
         }
     }
 
+    private var seguidas = 0
+    private var avisou = false
+    /// Quando a última gravação do Pink acabou (o microfone ainda aparece "em uso" por uns segundos).
+    var ultimaGravacao = Date.distantPast
+
+    /// Só pergunta se o microfone ficar em uso por uns 12 s seguidos (ditado e áudio curto de WhatsApp não contam),
+    /// e nunca logo depois de uma gravação do próprio Pink.
     private func checar() {
-        let emUso = DetectorChamada.microfoneRodando() && !Gravador.shared.gravando
-        if emUso && !microfoneEmUso { aoComecarChamada() }
-        microfoneEmUso = emUso
+        if Gravador.shared.gravando { ultimaGravacao = Date() }
+        let emUso = DetectorChamada.microfoneRodando() && !Gravador.shared.gravando && Date().timeIntervalSince(ultimaGravacao) > 20
+        seguidas = emUso ? seguidas + 1 : 0
+        if !emUso { avisou = false }
+        if seguidas >= 4 && !avisou { avisou = true; aoComecarChamada() }
+        microfoneEmUso = emUso && seguidas >= 4
     }
 
     nonisolated static func microfoneRodando() -> Bool {

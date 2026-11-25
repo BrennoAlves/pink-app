@@ -33,11 +33,13 @@ final class GravadorJanela: ObservableObject {
 
     private var janela: GravadorPainel?
     var gravador: Gravador { Gravador.shared }
+    /// A janela, pros ganchos de teste fotografarem.
+    var janelaDeTeste: NSWindow? { janela }
 
 
     func mostrar() {
         if janela == nil {
-            let p = GravadorPainel(contentRect: NSRect(x: 0, y: 0, width: 400, height: 440),
+            let p = GravadorPainel(contentRect: NSRect(x: 0, y: 0, width: 430, height: 300),
                                    styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView], backing: .buffered, defer: false)
             p.isFloatingPanel = true
             p.level = .floating
@@ -50,7 +52,7 @@ final class GravadorJanela: ObservableObject {
             let host = NSHostingView(rootView: GravadorVista())
             p.contentView = host
             if let v = NSScreen.main?.visibleFrame {
-                let x = UserDefaults.standard.object(forKey: "gravadorX") as? CGFloat ?? v.maxX - 420
+                let x = UserDefaults.standard.object(forKey: "gravadorX") as? CGFloat ?? v.maxX - 450
                 let y = UserDefaults.standard.object(forKey: "gravadorY") as? CGFloat ?? v.maxY - 470
                 p.setFrameOrigin(NSPoint(x: x, y: y))
             }
@@ -161,146 +163,191 @@ final class GravadorJanela: ObservableObject {
 struct GravadorVista: View {
     @ObservedObject var c = GravadorJanela.shared
     @ObservedObject var g = Gravador.shared
+    @ObservedObject var estado = Estado.shared
     @Environment(\.colorScheme) var esquema
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                PinkDesenho(fase: g.gravando ? .gravando : .parado).frame(width: 38, height: 34)
-                Picker("", selection: $c.tipo) {
-                    ForEach(TipoGravacao.allCases) { Text($0.nome).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 200)
-                Spacer()
-                Button { c.esconder() } label: {
-                    Label("Minimizar", systemImage: "arrow.down.right.and.arrow.up.left").font(.system(size: 11, weight: .medium))
-                }
-                .buttonStyle(.bordered).controlSize(.small)
-                .help("Minimiza pra ilha lá em cima. A gravação continua. (esc)")
+        VStack(spacing: 0) {
+            cabecalho
+            Divider().overlay(Tema.linha(esquema))
+            VStack(alignment: .leading, spacing: 14) {
+                radio
+                if g.gravando { marcar }
+                if c.tipo == .reuniao { tipoReuniao }
+                if c.tipo == .reuniao || !c.anotacoes.isEmpty || g.gravando { anotacoes }
+                if let e = c.erro { Text(e).font(.system(size: 12)).foregroundStyle(Tema.rosa) }
+                if g.gravando { fechar }
             }
-
-            TextField(c.tipo == .reuniao ? "Título da reunião (opcional)" : "Do que é essa nota (opcional)", text: $c.titulo)
-                .textFieldStyle(.plain)
-                .font(.system(size: 16, weight: .medium))
-
-            if c.tipo == .reuniao {
-                Picker("Tipo", selection: $c.modelo) {
-                    ForEach(ModeloReuniao.allCases) { Text($0.rawValue).tag($0.rawValue) }
-                }
-                .font(.system(size: 12))
-            }
-
-            // o rádio: nível, tempo e o botão grande
-            HStack(spacing: 14) {
-                Button { c.alternar() } label: {
-                    ZStack {
-                        Circle().fill(g.gravando ? Color.red : Tema.rosa).frame(width: 58, height: 58)
-                        if g.gravando {
-                            RoundedRectangle(cornerRadius: 4).fill(.white).frame(width: 20, height: 20)
-                        } else {
-                            Image(systemName: "mic.fill").font(.system(size: 22, weight: .semibold)).foregroundStyle(.white)
-                        }
-                    }
-                }
-                .buttonStyle(.plain)
-                .disabled(c.parando)
-                .help(g.gravando ? "Parar e mandar pra revisão (⌘↩)" : "Gravar")
-
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 8) {
-                        if g.gravando && !g.pausado {
-                            Circle().fill(.red).frame(width: 8, height: 8).modifier(Pulsar())
-                        }
-                        RelogioGravacao()
-                        if g.pausado { Text("pausado").font(.system(size: 12, weight: .semibold)).foregroundStyle(.orange) }
-                        if c.parando { ProgressView().controlSize(.small) }
-                    }
-                    Medidor(nivel: g.pausado ? 0 : g.nivel).frame(height: 18)
-                }
-            }
-
-            if g.gravando {
-                HStack(spacing: 8) {
-                    Button(g.pausado ? "Retomar" : "Pausar") { g.alternarPausa() }
-                        .keyboardShortcut(.space, modifiers: [])
-                    TextField("marcar com uma palavra", text: $c.textoMarca)
-                        .textFieldStyle(.roundedBorder).font(.system(size: 12))
-                        .onSubmit { c.marcar() }
-                    Button("Marcar") { c.marcar() }.keyboardShortcut("m", modifiers: .command)
-                }
-                .font(.system(size: 12))
-            }
-
-            if !g.marcas.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(g.marcas) { m in
-                            Text("\(tempoTexto(m.t))\(m.texto.isEmpty ? "" : " " + m.texto)")
-                                .font(.system(size: 11, design: .monospaced))
-                                .padding(.horizontal, 7).padding(.vertical, 3)
-                                .background(Capsule().fill(Tema.rosa.opacity(0.15)))
-                                .foregroundStyle(Tema.rosa)
-                        }
-                    }
-                }
-            }
-
-            if c.tipo == .reuniao || !c.anotacoes.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Titulo(t: "Minhas anotações")
-                    TextEditor(text: $c.anotacoes)
-                        .font(.system(size: 13))
-                        .scrollContentBackground(.hidden)
-                        .padding(6)
-                        .frame(minHeight: 70, maxHeight: 120)
-                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Tema.sutil(esquema)))
-                }
-            }
-
-            if let e = c.erro { Text(e).font(.system(size: 12)).foregroundStyle(.red) }
-
-            if g.gravando {
-                HStack(spacing: 8) {
-                    Menu("Parar e salvar como") {
-                        Button("Nota de voz (vira itens pra revisar)") { c.parar(como: .voz) }
-                        Button("Reunião (vira ata pra revisar)") { c.parar(como: .reuniao) }
-                        Button("Só o áudio (decido depois)") { c.parar(como: .soAudio) }
-                    }
-                    .fixedSize()
-                    Button("Parar") { c.alternar() }.keyboardShortcut(.return, modifiers: .command)
-                    Spacer()
-                    Button(c.confirmandoDescarte ? "Clique de novo pra apagar" : "Descartar") { c.descartar() }
-                        .foregroundStyle(c.confirmandoDescarte ? .red : .secondary)
-                }
-                .font(.system(size: 12))
-            } else {
-                Text(c.tipo == .reuniao ? "Grava em pedaços de 5 min. Para sozinho depois de 15 min em silêncio."
-                     : "Segure ⌥⇧V pra falar como num rádio. Soltou, eu separo os itens.")
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
-            }
+            .padding(14)
+            Divider().overlay(Tema.linha(esquema))
+            rodape
         }
-        .padding(16)
-        .frame(width: 400)
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Tema.fundo(esquema))
-                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Tema.linha(esquema)))
-        )
+        .frame(width: 430)
+        .background(Tema.fundo(esquema))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Tema.linha(esquema), lineWidth: 1))
         .fixedSize(horizontal: false, vertical: true)
         .background(GeometryReader { geo in Color.clear.preference(key: AlturaChave.self, value: geo.size.height) })
         .onPreferenceChange(AlturaChave.self) { h in c.ajustar(h) }
         .frame(maxHeight: .infinity, alignment: .top)
     }
+
+    // MARK: cabeçalho, igual ao da barra: o Pink, a pílula do modo e o título
+
+    var cabecalho: some View {
+        HStack(spacing: 10) {
+            PinkDesenho(fase: g.gravando && !g.pausado ? .gravando : .parado).frame(width: 40, height: 36)
+            HStack(spacing: 4) {
+                ForEach(TipoGravacao.allCases) { t in
+                    Button { c.tipo = t } label: {
+                        Text(t.nome).font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(c.tipo == t ? Tema.rosa : Tema.tinta(esquema).opacity(0.55))
+                            .padding(.horizontal, 9).padding(.vertical, 4)
+                            .background(Capsule().fill(c.tipo == t ? Tema.rosa.opacity(0.13) : .clear))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            Spacer(minLength: 4)
+            Button { c.esconder() } label: {
+                Image(systemName: "chevron.up").font(.system(size: 11, weight: .bold)).foregroundStyle(Tema.tinta(esquema).opacity(0.7))
+                    .frame(width: 26, height: 26).background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Tema.sutil(esquema)))
+            }
+            .buttonStyle(Apertar())
+            .help("Minimiza pra ilha lá em cima. A gravação continua. (esc)")
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 58)
+    }
+
+    // MARK: o rádio: botão grande, tempo e a onda
+
+    var radio: some View {
+        HStack(spacing: 16) {
+            Button { c.alternar() } label: {
+                ZStack {
+                    Circle().fill(g.gravando ? Color.red : Tema.rosa).frame(width: 62, height: 62)
+                    if g.gravando {
+                        RoundedRectangle(cornerRadius: 5).fill(.white).frame(width: 21, height: 21)
+                    } else {
+                        Image(systemName: "mic.fill").font(.system(size: 23, weight: .semibold)).foregroundStyle(.white)
+                    }
+                }
+            }
+            .buttonStyle(Apertar())
+            .disabled(c.parando)
+            .keyboardShortcut(.return, modifiers: .command)
+            .help(g.gravando ? "Parar e mandar pra revisão (⌘↩)" : "Gravar (⌘↩)")
+
+            VStack(alignment: .leading, spacing: 7) {
+                TextField(c.tipo == .reuniao ? "Título da reunião (opcional)" : "Do que é essa nota (opcional)", text: $c.titulo)
+                    .textFieldStyle(.plain).font(.system(size: 16, weight: .medium)).foregroundStyle(Tema.tinta(esquema))
+                HStack(spacing: 10) {
+                    if g.gravando && !g.pausado { Circle().fill(.red).frame(width: 8, height: 8).modifier(Pulsar()) }
+                    RelogioGravacao(tamanho: 24).foregroundStyle(Tema.tinta(esquema).opacity(g.gravando ? 1 : 0.35))
+                    Medidor(nivel: g.pausado ? 0 : g.nivel).frame(height: 20)
+                    if c.parando { ProgressView().controlSize(.small) }
+                }
+            }
+        }
+    }
+
+    var marcar: some View {
+        HStack(spacing: 8) {
+            BotaoPink(titulo: g.pausado ? "Retomar" : "Pausar") { g.alternarPausa() }
+                .keyboardShortcut("p", modifiers: .command)
+            TextField("uma palavra pra marcar esse momento", text: $c.textoMarca)
+                .textFieldStyle(.plain).font(.system(size: 12.5)).onSubmit { c.marcar() }
+                .padding(.horizontal, 9).frame(height: 27)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Tema.sutil(esquema)))
+            BotaoPink(titulo: "Marcar") { c.marcar() }.keyboardShortcut("m", modifiers: .command)
+        }
+        .overlay(alignment: .bottomLeading) {
+            if !g.marcas.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(g.marcas) { m in Chip(texto: "\(tempoTexto(m.t))\(m.texto.isEmpty ? "" : " " + m.texto)", cor: Tema.rosa) }
+                    }
+                }
+                .offset(y: 26)
+            }
+        }
+        .padding(.bottom, g.marcas.isEmpty ? 0 : 26)
+    }
+
+    var tipoReuniao: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Titulo(t: "Que reunião é")
+            FlowLayout(espaco: 6) {
+                ForEach(ModeloReuniao.allCases) { m in
+                    Button { c.modelo = m.rawValue } label: {
+                        Text(m.rawValue).font(.system(size: 11.5, weight: .medium))
+                            .padding(.horizontal, 9).padding(.vertical, 4)
+                            .background(Capsule().fill(c.modelo == m.rawValue ? Tema.rosa : Tema.sutil(esquema)))
+                            .foregroundStyle(c.modelo == m.rawValue ? Color.white : Tema.tinta(esquema).opacity(0.8))
+                    }
+                    .buttonStyle(Apertar())
+                }
+            }
+        }
+    }
+
+    var anotacoes: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Titulo(t: "Minhas anotações")
+            TextEditor(text: $c.anotacoes)
+                .font(.system(size: 13))
+                .scrollContentBackground(.hidden)
+                .padding(6)
+                .frame(minHeight: 64, maxHeight: 120)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Tema.sutil(esquema)))
+        }
+    }
+
+    /// Como terminar: mandar pra revisão, guardar só o áudio ou jogar fora (dois cliques).
+    var fechar: some View {
+        HStack(spacing: 8) {
+            BotaoPink(titulo: c.tipo == .reuniao ? "Parar e montar a ata" : "Parar e separar os itens", primario: true) { c.alternar() }
+            BotaoPink(titulo: "Só guardar o áudio") { c.parar(como: .soAudio) }
+            Spacer(minLength: 4)
+            Button { c.descartar() } label: {
+                Text(c.confirmandoDescarte ? "Apagar mesmo?" : "Descartar")
+                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(c.confirmandoDescarte ? Color.white : Tema.tinta(esquema).opacity(0.6))
+                    .padding(.horizontal, 11).padding(.vertical, 5)
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(c.confirmandoDescarte ? Color.red : .clear))
+            }
+            .buttonStyle(Apertar())
+        }
+    }
+
+    // MARK: rodapé, igual ao da barra: a fala do Pink e os atalhos
+
+    var rodape: some View {
+        HStack(spacing: 10) {
+            Text(g.gravando ? (g.pausado ? "Pausado. Ninguém tá ouvindo." : estado.fala)
+                 : (c.tipo == .reuniao ? "Grava que eu monto a ata." : "Segura \(Prefs.shared.atalhoVoz.texto) e fala, tipo rádio."))
+                .font(Tema.fala).foregroundStyle(Tema.tinta(esquema).opacity(0.75)).lineLimit(1)
+            Spacer()
+            Group {
+                if g.gravando { Text("⌘P pausa"); Text("⌘M marca") }
+                Text(g.gravando ? "⌘↩ para" : "⌘↩ grava")
+                Text("esc minimiza")
+            }
+            .font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 34)
+    }
 }
 
 /// Tempo gravado (sem as pausas), atualizado na tela.
 struct RelogioGravacao: View {
+    var tamanho: CGFloat = 22
     @ObservedObject var g = Gravador.shared
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.5)) { _ in
             Text(tempoTexto(g.tempo))
-                .font(.system(size: 22, weight: .semibold, design: .rounded))
+                .font(.system(size: tamanho, weight: .semibold, design: .rounded))
                 .monospacedDigit()
         }
     }

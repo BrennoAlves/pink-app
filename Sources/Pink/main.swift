@@ -185,6 +185,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             m.rascunho(p)
         case "ilha":
             if q["expandir"] == "1" && !Ilha.shared.expandida { Ilha.shared.clicar() }
+            if q["expandir"] == "0" && Ilha.shared.expandida { Ilha.shared.clicar() }
+            if let h = q["hover"] { Ilha.shared.hover = h == "1" }
+        case "gravador":
+            // mostra o gravador; gravar=1 grava de verdade e descartar=1 apaga o que gravou (pra fotografar os estados)
+            let gj = GravadorJanela.shared
+            if q["gravar"] == "1" { gj.comecar(tipo: q["tipo"] == "voz" ? .voz : .reuniao) } else { gj.mostrar() }
+            if q["marcar"] == "1" { gj.textoMarca = "valor"; gj.marcar() }
+            if q["minimizar"] == "1" { gj.esconder() }
+            if q["descartar"] == "1" { Gravador.shared.descartar(); Estado.shared.gravandoAgora = { false }; Estado.shared.entrar(.parado)
+                Estado.shared.gravandoAgora = { Gravador.shared.gravando }; gj.esconder() }
         case "tecla":
             // manda uma tecla pela mesma porta do teclado (sendEvent da janela)
             if let j = Painel.shared.janela, let c = UInt16(q["codigo"] ?? "") {
@@ -207,8 +217,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // abre uma tela da janela do app (pra fotografar)
             JanelaApp.shared.mostrar(Secao(rawValue: q["secao"] ?? "hoje"), gravacao: q["gravacao"], pessoa: q["pessoa"])
         case "foto":
-            let alvo: NSWindow? = q["janela"] == "ilha" ? Ilha.shared.janela : (q["janela"] == "app" ? JanelaApp.shared.janela : Painel.shared.janela)
-            if q["janela"] == "app", let w = alvo {
+            let alvo: NSWindow? = q["janela"] == "ilha" ? Ilha.shared.janela : (q["janela"] == "app" ? JanelaApp.shared.janela
+                                  : (q["janela"] == "gravador" ? GravadorJanela.shared.janelaDeTeste : Painel.shared.janela))
+            if q["janela"] != nil, let w = alvo {
                 fotoJanela(w, AppDelegate.saidaDeTeste(q["saida"], padrao: "foto.png"))
             } else if let v = alvo?.contentView { foto(v, AppDelegate.saidaDeTeste(q["saida"], padrao: "foto.png")) }
         default:

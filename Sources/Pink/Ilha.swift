@@ -125,7 +125,12 @@ struct IlhaVista: View {
     }
     var altura: CGFloat {
         if !ilha.aberta { return max(topo, 4) }
-        return topo + linha + (ilha.expandida ? 132 : 0)
+        return topo + linha + (ilha.expandida ? alturaAberta : 0)
+    }
+    /// A ilha aberta tem a altura do que mostra: nada de caixa preta sobrando.
+    var alturaAberta: CGFloat {
+        if gravador.gravando { return 82 }
+        return CGFloat(min(linhasDoDia.count, 4)) * 30 + 46
     }
     var corFundo: Color { estado.fase == .erro ? Tema.rosa : .black }
 
@@ -209,26 +214,32 @@ struct IlhaVista: View {
         }
     }
 
+    /// Botãozinho redondo da ilha.
+    func bolinha(_ icone: String, ajuda: String, destaque: Bool = false, _ acao: @escaping () -> Void) -> some View {
+        Button(action: acao) {
+            Image(systemName: icone).font(.system(size: 9.5, weight: .bold)).foregroundStyle(destaque ? Color.black : Color.white)
+                .frame(width: 20, height: 20).background(Circle().fill(destaque ? Color.white : Color.white.opacity(0.18)))
+        }
+        .buttonStyle(Apertar()).help(ajuda)
+    }
+
     /// O que só aparece com o mouse em cima.
     @ViewBuilder var detalhes: some View {
         if gravador.gravando {
-            HStack(spacing: 8) {
-                RelogioGravacao().foregroundStyle(.white).scaleEffect(0.55).frame(width: 46)
-                Button { gravador.alternarPausa() } label: { Image(systemName: gravador.pausado ? "play.fill" : "pause.fill") }
-                    .buttonStyle(.plain).foregroundStyle(.white).help(gravador.pausado ? "Retomar (espaço no gravador)" : "Pausar (espaço no gravador)")
-                Button { GravadorJanela.shared.alternar() } label: { Image(systemName: "stop.fill") }
-                    .buttonStyle(.plain).foregroundStyle(.white).help("Parar e mandar pra revisão")
-                Button { GravadorJanela.shared.mostrar() } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
-                    .buttonStyle(.plain).foregroundStyle(.white.opacity(0.75)).help("Abrir o gravador (⌘M marca)")
+            HStack(spacing: 6) {
+                RelogioGravacao(tamanho: 12.5).foregroundStyle(.white).padding(.trailing, 2)
+                bolinha(gravador.pausado ? "play.fill" : "pause.fill", ajuda: gravador.pausado ? "Retomar" : "Pausar") { gravador.alternarPausa() }
+                bolinha("mappin", ajuda: "Marcar esse momento") { GravadorJanela.shared.marcar() }
+                bolinha("stop.fill", ajuda: "Parar e mandar pra revisão", destaque: true) { GravadorJanela.shared.alternar() }
+                bolinha("chevron.down", ajuda: "Abrir o gravador") { GravadorJanela.shared.mostrar() }
             }
-            .font(.system(size: 11))
         } else {
             HStack(spacing: 8) {
                 if estado.fase.ativo {
                     Cronometro(inicio: estado.inicio).font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundStyle(.white.opacity(0.75))
                 }
-                Text("\(Prefs.shared.atalhoBarra.texto) barra · \(Prefs.shared.atalhoVoz.texto) grava")
-                    .font(.system(size: 10.5, weight: .medium)).foregroundStyle(.white.opacity(0.6))
+                Text("\(Prefs.shared.atalhoBarra.texto) barra  ·  \(Prefs.shared.atalhoVoz.texto) grava")
+                    .font(.system(size: 10.5, weight: .medium)).foregroundStyle(.white.opacity(0.55))
             }
         }
     }
@@ -272,62 +283,95 @@ struct IlhaVista: View {
 
     /// Aberta (clique): o que importa agora. Gravando, o controle completo; parado, o resumo do dia.
     var expandido: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             if gravador.gravando { painelGravando } else { painelDia }
-            HStack(spacing: 8) {
-                botaoIlha("Abrir o Pink") { Ilha.shared.expandida = false; JanelaApp.shared.mostrar() }
-                if !gravador.gravando {
-                    botaoIlha("Gravar", claro: false) { Ilha.shared.expandida = false; GravadorJanela.shared.comecar(tipo: .reuniao) }
+            if !gravador.gravando {
+                HStack(spacing: 6) {
+                    botaoIlha("Abrir o Pink") { fecharE { JanelaApp.shared.mostrar() } }
+                    botaoIlha("Gravar", claro: false) { fecharE { GravadorJanela.shared.comecar(tipo: .reuniao) } }
+                    botaoIlha("Conversar", claro: false) { fecharE { JanelaApp.shared.mostrar(.conversa) } }
+                    Spacer()
+                    Text(Prefs.shared.atalhoBarra.texto + " barra").font(.system(size: 10.5, weight: .medium)).foregroundStyle(.white.opacity(0.45))
                 }
-                botaoIlha("Barra \(Prefs.shared.atalhoBarra.texto)", claro: false) { Ilha.shared.expandida = false; Painel.shared.mostrar() }
-                Spacer()
+                .padding(.horizontal, 6)
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 8)
-        .padding(.bottom, 14)
+        .padding(.horizontal, 10)
+        .padding(.top, 4)
+        .padding(.bottom, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    func fecharE(_ acao: () -> Void) { Ilha.shared.expandida = false; acao() }
+
     var painelGravando: some View {
-        HStack(alignment: .center, spacing: 14) {
-            RelogioGravacao().foregroundStyle(.white)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(gravador.pausado ? "Pausado" : "Gravando \(GravadorJanela.shared.tipo.nome.lowercased())")
-                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
-                Text(gravador.marcas.isEmpty ? "⌘M no gravador marca um momento" : "\(gravador.marcas.count) momentos marcados")
-                    .font(.system(size: 11)).foregroundStyle(.white.opacity(0.65))
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 12) {
+                RelogioGravacao(tamanho: 26).foregroundStyle(.white)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(gravador.pausado ? "Pausado" : "Gravando \(GravadorJanela.shared.tipo.nome.lowercased())")
+                        .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.white)
+                    Text(gravador.marcas.isEmpty ? "nenhum momento marcado" : (gravador.marcas.count == 1 ? "1 momento marcado" : "\(gravador.marcas.count) momentos marcados"))
+                        .font(.system(size: 11)).foregroundStyle(.white.opacity(0.6))
+                }
+                Spacer()
+                Medidor(nivel: gravador.pausado ? 0 : gravador.nivel, cor: .white).frame(width: 90, height: 22)
             }
-            Spacer()
-            botaoIlha(gravador.pausado ? "Retomar" : "Pausar", claro: false) { gravador.alternarPausa() }
-            botaoIlha("Marcar", claro: false) { GravadorJanela.shared.marcar() }
-            botaoIlha("Parar") { GravadorJanela.shared.alternar() }
+            HStack(spacing: 6) {
+                botaoIlha("Parar e revisar") { GravadorJanela.shared.alternar() }
+                botaoIlha(gravador.pausado ? "Retomar" : "Pausar", claro: false) { gravador.alternarPausa() }
+                botaoIlha("Marcar", claro: false) { GravadorJanela.shared.marcar() }
+                Spacer()
+                botaoIlha("Abrir o gravador", claro: false) { fecharE { GravadorJanela.shared.mostrar() } }
+            }
         }
+        .padding(.horizontal, 6)
     }
 
-    /// Uma linha por coisa que pede atenção; nada vazio.
-    var painelDia: some View {
+    struct LinhaDia: Identifiable {
+        var letra: String
+        var texto: String
+        var destaque = false
+        var secao: Secao?
+        var id: String { letra + texto }
+    }
+
+    /// Uma linha por coisa que pede atenção, na mesma cara das linhas da barra.
+    var linhasDoDia: [LinhaDia] {
         let r = Reunioes.shared
-        let linhas: [(String, String)] = {
-            var l: [(String, String)] = []
-            if !estado.resultadoCurto.isEmpty && estado.fase != .parado { l.append(("sparkles", semLinks(estado.resultadoCurto))) }
-            if let g = r.lista.first(where: { r.processando.contains($0.base) }) {
-                let p = g.andamento.map { ", \($0.texto)" } ?? ""
-                l.append(("waveform", "\(g.situacao == .transcrevendo ? "Transcrevendo" : "Montando a ata de") \(g.nomeVisivel)\(p)"))
-            }
-            if !r.esperando.isEmpty { l.append(("tray", "\(r.esperando.count) esperando sua revisão")) }
-            if !estado.cobrarHoje.isEmpty { l.append(("exclamationmark.bubble", "\(estado.cobrarHoje.count) pra cobrar hoje: \(estado.cobrarHoje[0].titulo)")) }
-            if let a = Radar.shared.aniversarios.first { l.append(("gift", "Aniversário de \(a.nome), \(a.quando)")) }
-            if let f = Radar.shared.futebol { l.append(("sportscourt", f.ultimo)) }
-            if l.isEmpty { l.append(("checkmark.circle", "Tudo em dia. Nada pedindo atenção agora.")) }
-            return l
-        }()
-        return VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(linhas.prefix(4).enumerated()), id: \.offset) { _, x in
-                HStack(spacing: 8) {
-                    Image(systemName: x.0).font(.system(size: 11)).foregroundStyle(Tema.rosa).frame(width: 16)
-                    Text(x.1).font(.system(size: 12)).foregroundStyle(.white.opacity(0.9)).lineLimit(1)
+        var l: [LinhaDia] = []
+        if let g = r.lista.first(where: { r.processando.contains($0.base) }) {
+            let p = g.andamento.map { ", \($0.texto)" } ?? ""
+            l.append(LinhaDia(letra: "R", texto: "\(g.situacao == .transcrevendo ? "Transcrevendo" : "Montando a ata de") \(g.nomeVisivel)\(p)", secao: .reunioes))
+        }
+        if !r.esperando.isEmpty {
+            l.append(LinhaDia(letra: "\(r.esperando.count)", texto: r.esperando.count == 1 ? "\(r.esperando[0].nomeVisivel) esperando sua revisão" : "gravações esperando sua revisão",
+                              destaque: true, secao: .reunioes))
+        }
+        if !estado.cobrarHoje.isEmpty {
+            l.append(LinhaDia(letra: "\(estado.cobrarHoje.count)", texto: "pra cobrar hoje, começando por \(estado.cobrarHoje[0].titulo)", destaque: true, secao: .hoje))
+        }
+        if let a = Radar.shared.aniversarios.first { l.append(LinhaDia(letra: "A", texto: "Aniversário de \(a.nome), \(a.quando)", secao: .hoje)) }
+        if let f = Radar.shared.futebol { l.append(LinhaDia(letra: "T", texto: f.ultimo, secao: .hoje)) }
+        if l.isEmpty { l.append(LinhaDia(letra: "✓", texto: "Tudo em dia. Nada pedindo atenção agora.")) }
+        return l
+    }
+
+    var painelDia: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(linhasDoDia.prefix(4)) { x in
+                Button { if let s = x.secao { fecharE { JanelaApp.shared.mostrar(s) } } } label: {
+                    HStack(spacing: 9) {
+                        Text(x.letra).font(.system(size: 11, weight: .bold, design: .rounded)).monospacedDigit()
+                            .foregroundStyle(.white).frame(width: 22, height: 22)
+                            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(x.destaque ? Tema.rosa : Color.white.opacity(0.14)))
+                        Text(x.texto).font(.system(size: 12.5, weight: .medium)).foregroundStyle(.white.opacity(0.92)).lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 6).frame(height: 30)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
             }
         }
     }

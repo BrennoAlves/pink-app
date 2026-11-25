@@ -183,7 +183,7 @@ struct Lateral: View {
                     Circle().fill(Color.red).frame(width: 9, height: 9).modifier(PulsarSe(ativo: g.gravando && !g.pausado))
                     if g.gravando {
                         Text(g.pausado ? "Pausado" : "Gravando").font(.system(size: 13, weight: .semibold))
-                        RelogioGravacao().scaleEffect(0.6).frame(width: 50)
+                        RelogioGravacao(tamanho: 13)
                     } else {
                         Text("Gravar reunião").font(.system(size: 13, weight: .semibold))
                     }

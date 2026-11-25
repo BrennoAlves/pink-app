@@ -345,7 +345,7 @@ struct Medidor: View {
                 ForEach(0..<14, id: \.self) { i in
                     let limiar = Float(i) / 14
                     RoundedRectangle(cornerRadius: 1.5)
-                        .fill(nivel > limiar ? cor : cor.opacity(0.18))
+                        .fill(nivel > limiar ? cor : cor.opacity(0.3))
                         .frame(height: g.size.height * (0.35 + 0.65 * CGFloat(sin(Double(i) / 13 * .pi))))
                 }
             }
