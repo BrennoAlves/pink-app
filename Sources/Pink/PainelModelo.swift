@@ -450,7 +450,7 @@ final class PainelModelo: ObservableObject {
         carregandoPendencias = true
         Task {
             let r = await cerebro().abertas(hoje: hoje)
-            pendencias = r.lista
+            pendencias = r.lista.filter(\.comOBrenno)
             carregandoPendencias = false
             if let e = r.erro { erro = e }
         }

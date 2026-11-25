@@ -349,7 +349,7 @@ struct IlhaVista: View {
                               destaque: true, secao: .reunioes))
         }
         if !estado.cobrarHoje.isEmpty {
-            l.append(LinhaDia(letra: "\(estado.cobrarHoje.count)", texto: "pra cobrar hoje, começando por \(estado.cobrarHoje[0].titulo)", destaque: true, secao: .hoje))
+            l.append(LinhaDia(letra: "\(estado.cobrarHoje.count)", texto: "pra hoje, começando por \(estado.cobrarHoje[0].titulo)", destaque: true, secao: .hoje))
         }
         if let a = Radar.shared.aniversarios.first { l.append(LinhaDia(letra: "A", texto: "Aniversário de \(a.nome), \(a.quando)", secao: .hoje)) }
         if let f = Radar.shared.futebol { l.append(LinhaDia(letra: "T", texto: f.ultimo, secao: .hoje)) }

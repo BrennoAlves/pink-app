@@ -547,7 +547,7 @@ struct VistaPendencias: View {
         let lista = m.pendenciasFiltradas
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Titulo(t: m.carregandoPendencias && lista.isEmpty ? "Carregando..." : "\(lista.count) pendências")
+                Titulo(t: m.carregandoPendencias && lista.isEmpty ? "Carregando..." : "\(lista.count) com você")
                 Spacer()
                 filtro("hoje", ativo: m.texto.trimmingCharacters(in: .whitespaces).lowercased() == "hoje") { m.texto = "hoje"; m.carregarPendencias() }
                 filtro("todas", ativo: m.texto.trimmingCharacters(in: .whitespaces).isEmpty) { m.texto = ""; m.carregarPendencias() }
@@ -555,6 +555,9 @@ struct VistaPendencias: View {
             ForEach(lista) { p in LinhaPendencia(p: p) }
             if lista.isEmpty && !m.carregandoPendencias {
                 Text("Nada aqui. Ou tá tudo em dia, ou alguém tá escondendo o jogo.").font(.system(size: 13)).foregroundStyle(.secondary).padding(.horizontal, 8)
+            }
+            if m.texto.trimmingCharacters(in: .whitespaces).isEmpty {
+                ComOutrasPessoas().padding(.top, 8)
             }
         }
     }
@@ -582,9 +585,13 @@ struct LinhaPendencia: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(p.titulo).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Tema.tinta(esquema)).lineLimit(2)
                     HStack(spacing: 6) {
-                        if !p.com.isEmpty { Text(nomesBonitos(p.com)).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1) }
-                        if p.status == "aguardando" { Chip(texto: "aguardando") }
-                        if !p.cobrar.isEmpty { Chip(texto: "cobrar " + dataCurta(p.cobrar), cor: p.atrasada ? Tema.rosa : .secondary) }
+                        if p.cobrarAgora {
+                            Chip(texto: "cobrar hoje", cor: Tema.rosa)
+                            if !p.com.isEmpty { Text("bola com " + nomesBonitos(p.com)).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1) }
+                        } else {
+                            if !p.com.isEmpty { Text(nomesBonitos(p.com)).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1) }
+                            if !p.cobrar.isEmpty { Chip(texto: (p.atrasada ? "pra " : "até ") + dataCurta(p.cobrar), cor: p.atrasada ? Tema.rosa : .secondary) }
+                        }
                         if m.cobradas.contains(p.id) { Chip(texto: "cobrado agora", cor: .green) }
                     }
                     if !p.proximo.isEmpty {
@@ -634,4 +641,80 @@ struct LinhaPendencia: View {
     static var abertaDeTeste: String?
     /// Cor cheia (sem transparência) pra faixa de botões cobrir o título por baixo.
     var fundoHover: Color { esquema == .dark ? Color(red: 0.172, green: 0.168, blue: 0.179) : Color(red: 0.935, green: 0.931, blue: 0.928) }
+}
+
+
+/// "Com outras pessoas": o que está com alguém e ainda não venceu. Recolhida por padrão,
+/// agrupada por quem está com a bola, sem número em lugar nenhum. Só leitura.
+struct ComOutrasPessoas: View {
+    @ObservedObject var estado = Estado.shared
+    @ObservedObject var m = PainelModelo.shared
+    @State private var aberta = ComOutrasPessoas.abertaDeTeste
+    @Environment(\.colorScheme) var esquema
+    /// Só pros testes de foto: começa aberta.
+    static var abertaDeTeste = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                withAnimation(.easeOut(duration: 0.18)) { aberta.toggle() }
+                if aberta && estado.comOutras == nil { estado.carregarComOutras() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
+                        .rotationEffect(.degrees(aberta ? 90 : 0))
+                    Text("COM OUTRAS PESSOAS").font(.system(size: 10.5, weight: .semibold))
+                    Text("a bola não tá com você").font(.system(size: 11)).foregroundStyle(.tertiary)
+                    Spacer()
+                }
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("O que está esperando alguém. Volta pra sua lista quando a data de cobrar chegar.")
+
+            if aberta {
+                if let grupos = estado.comOutras {
+                    if grupos.isEmpty {
+                        Text("Ninguém te devendo nada. Por enquanto.").font(.system(size: 12.5)).foregroundStyle(.secondary).padding(.horizontal, 8)
+                    }
+                    ForEach(grupos) { g in grupo(g) }
+                } else {
+                    Text("Vendo quem tá te enrolando...").font(.system(size: 12.5)).foregroundStyle(.secondary).padding(.horizontal, 8)
+                }
+            }
+        }
+    }
+
+    func grupo(_ g: GrupoEsperando) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 9) {
+                Inicial(nome: g.pessoa, destaque: false)
+                Text(g.pessoa == "sem nome" ? "Sem nome" : g.pessoa).font(.system(size: 13, weight: .semibold)).foregroundStyle(Tema.tinta(esquema))
+            }
+            .padding(.horizontal, 8).padding(.top, 6)
+            ForEach(g.itens) { p in item(p) }
+        }
+    }
+
+    func item(_ p: Pendencia) -> some View {
+        Button { m.abrirNota(p.id) } label: {
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(p.titulo).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Tema.tinta(esquema).opacity(0.9)).lineLimit(1)
+                    if !p.proximo.isEmpty {
+                        Text(semAspas(p.proximo)).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 6)
+                Chip(texto: p.cobrar.isEmpty ? "sem data" : (p.atrasada ? "cobrar hoje" : "cobrar " + dataCurta(p.cobrar)),
+                     cor: p.atrasada ? Tema.rosa : .secondary)
+            }
+            .padding(.leading, 45).padding(.trailing, 8).padding(.vertical, 3)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Abrir a nota")
+    }
 }

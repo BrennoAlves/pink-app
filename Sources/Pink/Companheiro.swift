@@ -181,7 +181,12 @@ final class Companheiro: ObservableObject {
     func boletimTexto(manha: Bool) -> String {
         let e = Estado.shared
         var partes: [String] = [manha ? "Bom dia, chefe." : "Fechando o dia."]
-        if !e.cobrarHoje.isEmpty { partes.append("\(e.cobrarHoje.count) pra cobrar hoje.") }
+        if !e.cobrarHoje.isEmpty {
+            let cobrar = e.cobrarHoje.filter(\.cobrarAgora).count
+            let suas = e.cobrarHoje.count - cobrar
+            if suas > 0 { partes.append(suas == 1 ? "1 coisa sua pra hoje." : "\(suas) coisas suas pra hoje.") }
+            if cobrar > 0 { partes.append(cobrar == 1 ? "1 cobrança venceu." : "\(cobrar) cobranças venceram.") }
+        }
         let esp = Reunioes.shared.esperando.count + Revisoes.todas().filter { $0.gravacao == nil }.count
         if esp > 0 { partes.append("\(esp) esperando revisão.") }
         if !novidadesNaoVistas.isEmpty { partes.append("\(novidadesNaoVistas.count) novidades no cérebro.") }
@@ -282,9 +287,13 @@ final class Companheiro: ObservableObject {
             let h = Calendar.current.component(.hour, from: Date())
             let oi = h < 12 ? "Bom dia, chefe." : (h < 18 ? "Boa tarde, chefe." : "Boa noite, chefe.")
             let n = e.cobrarHoje.count
+            let cobrar = e.cobrarHoje.filter(\.cobrarAgora).count
+            if cobrar > 0 {
+                return oi + " " + uma(["\(cobrar) te devendo resposta. Bora infernizar?", "Tem \(cobrar) na lista negra de hoje.",
+                                        "\(cobrar) pra cobrar. Adoro ver gente suando."])
+            }
             if n > 0 {
-                return oi + " " + uma(["\(n) te devendo resposta. Bora infernizar?", "Tem \(n) na lista negra de hoje.",
-                                        "\(n) pra cobrar. Adoro ver gente suando."])
+                return oi + " " + uma(["\(n) coisas suas pra hoje. Eu só aponto.", "Tem \(n) com o seu nome hoje.", "\(n) pra hoje. A bola tá com você."])
             }
             return oi + " " + uma(["Ninguém pra cobrar. Que tédio.", "Dia limpo. Desconfio.", "Nada pegando fogo. Por enquanto."])
         case .reunioes:

@@ -411,10 +411,10 @@ struct ListaInicio: View {
                     .onHover { if $0 { m.selecao = modo.rawValue } }
             }
             if !estado.cobrarHoje.isEmpty {
-                Titulo(t: "Cobrar hoje").padding(.top, 6)
+                Titulo(t: "Pra hoje").padding(.top, 6)
                 ForEach(Array(estado.cobrarHoje.prefix(5).enumerated()), id: \.element.id) { i, p in
                     Linha(letra: String(nomesBonitos(p.com).prefix(1)).uppercased().isEmpty ? "!" : String(nomesBonitos(p.com).prefix(1)).uppercased(),
-                          titulo: p.titulo, sub: [nomesBonitos(p.com), semAspas(p.proximo)].filter { !$0.isEmpty }.joined(separator: "  ·  "),
+                          titulo: p.titulo, sub: [(p.cobrarAgora ? "cobrar hoje, bola com " : "") + nomesBonitos(p.com), semAspas(p.proximo)].filter { !$0.isEmpty }.joined(separator: "  ·  "),
                           atalho: dataCurta(p.cobrar), selecionada: m.selecao == Modo.allCases.count + i, atencao: true)
                         .onTapGesture { m.escolher(.pendencias); m.texto = p.titulo }
                         .onHover { if $0 { m.selecao = Modo.allCases.count + i } }

@@ -170,6 +170,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case "descartar":
             // joga fora a revisão que está aberta na barra (pra limpar depois de um teste)
             m.descartar(m.modo)
+        case "com-outras":
+            ComOutrasPessoas.abertaDeTeste = q["abrir"] == "1"
+            if ComOutrasPessoas.abertaDeTeste { Estado.shared.carregarComOutras() }
         case "pendencia-aberta":
             // mostra os botões da n-ésima pendência, como se o mouse estivesse em cima
             let lista = m.pendenciasFiltradas
@@ -235,8 +238,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case "diagnostico":
             let st = AVCaptureDevice.authorizationStatus(for: .audio)
             let nomes = [0: "naoPedido", 1: "restrito", 2: "negado", 3: "liberado"]
-            let txt = "microfone \(nomes[st.rawValue] ?? "\(st.rawValue)")\nbundle \(Bundle.main.bundlePath)\n"
-            try? txt.write(to: AppDelegate.saidaDeTeste(q["saida"], padrao: "diagnostico.txt"), atomically: true, encoding: .utf8)
+            let saida = AppDelegate.saidaDeTeste(q["saida"], padrao: "diagnostico.txt")
+            Task { @MainActor in
+                let a = await Cerebro.real.abertas()
+                let e = await Cerebro.real.esperando()
+                let txt = "microfone \(nomes[st.rawValue] ?? "\(st.rawValue)")\nbundle \(Bundle.main.bundlePath)\n"
+                    + "contador \(Estado.shared.pendenciasAbertas.map(String.init) ?? "-")\n"
+                    + "lista com o Brenno \(a.lista.count) (rodapé \(a.total))\n"
+                    + "com outras pessoas \(e.grupos.reduce(0) { $0 + $1.itens.count }) itens em \(e.grupos.count) pessoas\n"
+                try? txt.write(to: saida, atomically: true, encoding: .utf8)
+            }
         case "janela":
             // abre uma tela da janela do app (pra fotografar)
             JanelaApp.shared.mostrar(Secao(rawValue: q["secao"] ?? "hoje"), gravacao: q["gravacao"], pessoa: q["pessoa"])

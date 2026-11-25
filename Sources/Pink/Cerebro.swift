@@ -10,6 +10,20 @@ struct Pendencia: Identifiable, Hashable {
     var proximo: String = ""
 
     var atrasada: Bool { !cobrar.isEmpty && cobrar <= Hoje.iso }
+    /// "aguardando": a bola está com outra pessoa.
+    var comOutro: Bool { status == "aguardando" }
+    /// Aguardando com a data de cobrar vencida: volta pro Brenno como cobrança.
+    var cobrarAgora: Bool { comOutro && atrasada }
+    /// Regra do cérebro: conta pro Brenno o que é dele ("aberta") e a cobrança que venceu.
+    var comOBrenno: Bool { status == "aberta" || cobrarAgora }
+}
+
+/// O que está com outras pessoas, agrupado por quem está com a bola (`cerebro.py esperando`).
+/// Só pra mostrar à parte: não entra em contador nenhum.
+struct GrupoEsperando: Identifiable, Hashable {
+    var pessoa: String
+    var itens: [Pendencia]
+    var id: String { pessoa }
 }
 
 struct DriveItem: Identifiable, Hashable {
@@ -62,8 +76,16 @@ struct Cerebro {
 
     struct Abertas: Equatable {
         var lista: [Pendencia] = []
+        /// Quantas são com o Brenno (abertas + aguardando vencidas). Nunca o total geral.
         var total = 0
         var erro: String?
+    }
+
+    /// Lista à parte do que está com outras pessoas. Só leitura.
+    func esperando() async -> (grupos: [GrupoEsperando], erro: String?) {
+        let s = await executor.rodar(["esperando"])
+        guard s.ok else { return ([], s.tudo.isEmpty ? "cerebro.py saiu com \(s.codigo)" : s.tudo) }
+        return (Cerebro.lerEsperando(s.out), nil)
     }
 
     func abertas(hoje: Bool = false) async -> Abertas {
@@ -166,6 +188,8 @@ struct Cerebro {
         var total = 0
         for linha in out.split(separator: "\n").map(String.init) {
             let l = linha.trimmingCharacters(in: .whitespaces)
+            // rodapé novo: "24 com o Brenno · 76 com outras pessoas, ..."; só o primeiro número interessa
+            if l.contains(" com o Brenno"), let n = Int(l.split(separator: " ").first ?? "") { total = n; continue }
             if l.hasSuffix(" abertas") || l.hasSuffix(" aberta"), let n = Int(l.split(separator: " ").first ?? "") { total = n; continue }
             if l.hasPrefix("cérebro ·") { continue }
             let partes = l.components(separatedBy: " | ")
@@ -176,6 +200,7 @@ struct Cerebro {
                 let c = partes[i]
                 if c.hasPrefix("com ") { p.com = String(c.dropFirst(4)) }
                 else if c.hasPrefix("desde ") { p.desde = String(c.dropFirst(6)) }
+                else if c == "cobrar hoje" || c == "cobrar -" { }   // selo do script, a data já veio no campo anterior
                 else if c.hasPrefix("cobrar ") { p.cobrar = String(c.dropFirst(7)) }
                 else if c.hasPrefix("próximo:") {
                     p.proximo = partes[i...].joined(separator: " | ").dropFirst(8).trimmingCharacters(in: .whitespaces)
@@ -186,6 +211,34 @@ struct Cerebro {
             lista.append(p)
         }
         return (lista, max(total, lista.count))
+    }
+
+    /// `## Pessoa` e embaixo `  ID | título | cobrar AAAA-MM-DD | próximo: ...`.
+    static func lerEsperando(_ out: String) -> [GrupoEsperando] {
+        var grupos: [GrupoEsperando] = []
+        for linha in out.split(separator: "\n").map(String.init) {
+            if linha.hasPrefix("## ") {
+                grupos.append(GrupoEsperando(pessoa: String(linha.dropFirst(3)).trimmingCharacters(in: .whitespaces), itens: []))
+                continue
+            }
+            guard linha.hasPrefix("  "), !grupos.isEmpty else { continue }
+            let partes = linha.trimmingCharacters(in: .whitespaces).components(separatedBy: " | ")
+            guard partes.count >= 2 else { continue }
+            let quem = grupos[grupos.count - 1].pessoa
+            var p = Pendencia(id: partes[0], status: "aguardando", titulo: partes[1], com: quem == "sem nome" ? "" : quem)
+            var i = 2
+            while i < partes.count {
+                let c = partes[i]
+                if c.hasPrefix("cobrar ") { let d = String(c.dropFirst(7)); p.cobrar = d == "-" ? "" : d }
+                else if c.hasPrefix("próximo:") {
+                    p.proximo = partes[i...].joined(separator: " | ").dropFirst(8).trimmingCharacters(in: .whitespaces)
+                    break
+                }
+                i += 1
+            }
+            grupos[grupos.count - 1].itens.append(p)
+        }
+        return grupos.filter { !$0.itens.isEmpty }
     }
 
     /// Linha `Nome [tipo, data] Pasta`, depois `  link` e às vezes `  resumo`.

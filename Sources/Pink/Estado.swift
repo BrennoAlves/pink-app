@@ -35,6 +35,9 @@ final class Estado: ObservableObject {
     @Published private(set) var tremer = 0
     @Published private(set) var pendenciasAbertas: Int?
     @Published private(set) var cobrarHoje: [Pendencia] = []
+    /// "Com outras pessoas": nil até alguém abrir a seção. Fora de todo contador.
+    @Published private(set) var comOutras: [GrupoEsperando]?
+    @Published private(set) var carregandoComOutras = false
 
     /// Diz se tem gravação rodando (o AppDelegate liga no Gravador). Enquanto grava, "parado" volta pra "gravando",
     /// pra ilha continuar com as frases de espião.
@@ -102,7 +105,18 @@ final class Estado: ObservableObject {
             async let hoje = cerebro.abertas(hoje: true)
             let (t, h) = await (todas, hoje)
             pendenciasAbertas = t.erro == nil ? t.total : nil
-            cobrarHoje = h.lista
+            // só o que é com o Brenno, mesmo se o script mudar
+            cobrarHoje = h.lista.filter(\.comOBrenno)
+            if comOutras != nil { carregarComOutras(cerebro) }
+        }
+    }
+
+    func carregarComOutras(_ cerebro: Cerebro = .real) {
+        carregandoComOutras = true
+        Task {
+            let r = await cerebro.esperando()
+            comOutras = r.erro == nil ? r.grupos : (comOutras ?? [])
+            carregandoComOutras = false
         }
     }
 }

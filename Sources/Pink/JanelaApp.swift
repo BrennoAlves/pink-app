@@ -489,7 +489,7 @@ struct HojeVista: View {
 
     var resumo: String {
         var p: [String] = []
-        if let n = estado.pendenciasAbertas { p.append("\(n) pendências abertas") }
+        if let n = estado.pendenciasAbertas { p.append(n == 1 ? "1 pendência com você" : "\(n) pendências com você") }
         let esp = reunioes.esperando.count
         if esp > 0 { p.append("\(esp) esperando revisão") }
         if !c.novidades.isEmpty { p.append("\(c.novidades.count) novidades no cérebro") }
@@ -500,12 +500,13 @@ struct HojeVista: View {
 
     var cobrar: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Rotulo(t: "Cobrar hoje", n: estado.cobrarHoje.count).padding(.leading, 8)
+            Rotulo(t: "Pra hoje", n: estado.cobrarHoje.count).padding(.leading, 8)
             if estado.cobrarHoje.isEmpty {
-                Text("Ninguém te devendo resposta hoje. Estranho, mas aceito.")
+                Text("Nada com o seu nome hoje. Estranho, mas aceito.")
                     .font(.system(size: 13)).foregroundStyle(.secondary).padding(.leading, 8).padding(.top, 2)
             }
             ForEach(estado.cobrarHoje) { p in linhaCobrar(p) }
+            ComOutrasPessoas().padding(.top, 10)
         }
     }
 
@@ -517,7 +518,7 @@ struct HojeVista: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(p.titulo).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Tema.tinta(esquema).opacity(cobrada ? 0.5 : 1))
                     .strikethrough(cobrada).lineLimit(1)
-                Text(pessoas.joined(separator: ", ") + (p.proximo.isEmpty ? "" : "  ·  " + p.proximo))
+                Text((p.cobrarAgora ? "cobrar hoje, bola com " : "") + pessoas.joined(separator: ", ") + (p.proximo.isEmpty ? "" : "  ·  " + semAspas(p.proximo)))
                     .font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)

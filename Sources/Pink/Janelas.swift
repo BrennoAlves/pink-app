@@ -45,16 +45,16 @@ final class MenuBarra: NSObject, NSMenuDelegate {
             }
             menu.addItem(.separator())
         }
-        let total = e.pendenciasAbertas.map { "\($0) pendências abertas" } ?? "Pendências"
+        let total = e.pendenciasAbertas.map { $0 == 1 ? "1 pendência com você" : "\($0) pendências com você" } ?? "Pendências"
         menu.addItem(acao(total, #selector(abrirPendencias)))
         if !e.cobrarHoje.isEmpty {
-            let cab = NSMenuItem(title: "Cobrar hoje", action: nil, keyEquivalent: "")
+            let cab = NSMenuItem(title: "Pra hoje", action: nil, keyEquivalent: "")
             cab.isEnabled = false
             menu.addItem(cab)
             for p in e.cobrarHoje.prefix(6) {
                 let it = acao("   " + (p.titulo.count > 46 ? String(p.titulo.prefix(45)) + "…" : p.titulo), #selector(abrirCobranca(_:)))
                 it.representedObject = p.titulo
-                it.toolTip = [p.com, p.proximo].filter { !$0.isEmpty }.joined(separator: " · ")
+                it.toolTip = [p.cobrarAgora ? "cobrar hoje, bola com " + nomesBonitos(p.com) : nomesBonitos(p.com), p.proximo].filter { !$0.isEmpty }.joined(separator: " · ")
                 menu.addItem(it)
             }
         }

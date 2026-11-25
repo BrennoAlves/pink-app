@@ -75,6 +75,53 @@ final class CerebroTests: XCTestCase {
         XCTAssertEqual(a.lista[1].status, "aguardando")
     }
 
+    func testAbertasContaSoComOBrenno() async {
+        let f = CerebroFalso()
+        f.respostas["abertas"] = Saida(codigo: 0, out: """
+        P1 | aberta | Ligar pro Otávio | com Otávio | desde 2026-11-24 | próximo: ligar
+        P2 | aguardando | ZapSign | com Fabiana,Lúcia | desde 2026-11-25 | cobrar 2000-01-01 | cobrar hoje | próximo: ver o login
+        24 com o Brenno · 76 com outras pessoas, fora da lista até a data de cobrar (cerebro.py esperando)
+        cérebro · 5 avisos de faxina
+        """, err: "")
+        let a = await Cerebro(cofre: "/x", executor: f).abertas()
+        XCTAssertEqual(a.total, 24, "o número é só o com o Brenno, nunca soma os outros")
+        XCTAssertEqual(a.lista[1].cobrar, "2000-01-01", "o selo 'cobrar hoje' não apaga a data")
+        XCTAssertTrue(a.lista[1].cobrarAgora)
+        XCTAssertTrue(a.lista[1].comOBrenno)
+        XCTAssertFalse(a.lista[0].cobrarAgora)
+        XCTAssertTrue(a.lista[0].comOBrenno)
+    }
+
+    func testRegraDoCerebro() {
+        XCTAssertTrue(Pendencia(id: "a", status: "aberta", titulo: "t").comOBrenno)
+        XCTAssertFalse(Pendencia(id: "b", status: "aguardando", titulo: "t", cobrar: "2999-01-01").comOBrenno)
+        XCTAssertFalse(Pendencia(id: "c", status: "aguardando", titulo: "t").comOBrenno)
+        XCTAssertTrue(Pendencia(id: "d", status: "aguardando", titulo: "t", cobrar: Hoje.iso).comOBrenno)
+    }
+
+    func testLeEsperandoAgrupadoPorPessoa() async {
+        let f = CerebroFalso()
+        f.respostas["esperando"] = Saida(codigo: 0, out: """
+        ## Aurélio
+          P1 | Proposta travada (Torre A 1105) | cobrar 2026-11-26 | próximo: Tânia falar com o Aurélio
+        ## Beatriz
+          P2 | Permutas de outubro | cobrar 2026-11-30 | próximo: faltam VM6 | Toninho
+          P3 | Título da GX | cobrar - | próximo:
+        ## sem nome
+          P4 | Bug das fotos | cobrar - | próximo: perguntar
+        4 com outras pessoas
+        """, err: "")
+        let r = await Cerebro(cofre: "/x", executor: f).esperando()
+        XCTAssertNil(r.erro)
+        XCTAssertEqual(r.grupos.map(\.pessoa), ["Aurélio", "Beatriz", "sem nome"])
+        XCTAssertEqual(r.grupos.reduce(0) { $0 + $1.itens.count }, 4)
+        XCTAssertEqual(r.grupos[1].itens[0].proximo, "faltam VM6 | Toninho")
+        XCTAssertEqual(r.grupos[1].itens[1].cobrar, "")
+        XCTAssertEqual(r.grupos[1].itens[0].com, "Beatriz")
+        XCTAssertEqual(r.grupos[2].itens[0].com, "")
+        XCTAssertTrue(r.grupos.allSatisfy { $0.itens.allSatisfy { $0.status == "aguardando" } })
+    }
+
     func testLeDrive() async {
         let f = CerebroFalso()
         f.respostas["drive"] = Saida(codigo: 0, out: """
