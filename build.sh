@@ -52,6 +52,12 @@ codesign --force --deep -s - -r='designated => identifier "br.com.f2r.pink"' "$A
 
 DEST="$HOME/Applications/Pink.app"
 mkdir -p "$HOME/Applications"
+# nunca derruba o Pink no meio de uma gravação (o pedaço em andamento se perde)
+AUDIOS="$HOME/memoria/_fora-do-cofre/audios"
+if [[ -d "$AUDIOS" ]] && find "$AUDIOS" -maxdepth 1 -name "*.m4a" -mmin -1 -size +0 2>/dev/null | grep -q . && pgrep -x Pink >/dev/null; then
+    echo "O Pink está gravando agora (tem áudio sendo escrito em $AUDIOS). Pare a gravação e rode de novo." >&2
+    exit 3
+fi
 pkill -x Pink 2>/dev/null && sleep 0.5 || true
 rm -rf "$DEST"
 cp -R "$APP" "$DEST"
