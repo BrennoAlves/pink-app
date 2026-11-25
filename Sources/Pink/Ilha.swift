@@ -20,6 +20,8 @@ final class Ilha: ObservableObject {
     @Published var alturaMenu: CGFloat = 24
     /// Outro app ligou o microfone: a ilha pergunta se grava. Some sozinha em 20 s.
     @Published var perguntaChamada = false
+    /// Mouse em cima: a ilha cresce e mostra tempo, botões e atalhos.
+    @Published var hover = false
 
     private(set) var janela: NSPanel!
     private var sacola = Set<AnyCancellable>()
@@ -38,6 +40,7 @@ final class Ilha: ObservableObject {
         p.hidesOnDeactivate = false
         p.becomesKeyOnlyIfNeeded = true
         p.isFloatingPanel = true
+        p.acceptsMouseMovedEvents = true
         p.contentView = NSHostingView(rootView: IlhaVista())
         janela = p
         posicionar()
@@ -115,8 +118,10 @@ struct IlhaVista: View {
     var largura: CGFloat {
         if !ilha.aberta { return max(ilha.larguraNotch, 120) }
         if ilha.expandida { return 480 }
-        // sem notch ela mora na barra de menu: estreita, pra não cobrir os menus nem os ícones da direita
-        return topo > 0 ? max(ilha.larguraNotch + 40, 360) : 280
+        if ilha.perguntaChamada { return topo > 0 ? max(ilha.larguraNotch + 40, 380) : 360 }
+        // pequena por padrão (o Pink, a fala e a onda); com o mouse em cima cresce e mostra tempo e atalhos
+        if ilha.hover { return topo > 0 ? max(ilha.larguraNotch + 40, 460) : 440 }
+        return topo > 0 ? max(ilha.larguraNotch + 40, 300) : 230
     }
     var altura: CGFloat {
         if !ilha.aberta { return max(topo, 4) }
@@ -144,6 +149,7 @@ struct IlhaVista: View {
             .animation(.linear(duration: 0.5), value: estado.tremer)
             .animation(.spring(response: 0.4, dampingFraction: 0.75), value: estado.fase)
             .contentShape(Rectangle())
+            .onHover { h in withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) { ilha.hover = h } }
             .onTapGesture { ilha.clicar() }
             Spacer(minLength: 0)
         }
@@ -174,38 +180,70 @@ struct IlhaVista: View {
         .buttonStyle(.plain)
     }
 
+    var textoIlha: String {
+        if gravador.gravando && gravador.pausado { return "Pausado. Ninguém tá ouvindo." }
+        return estado.status
+    }
+
+    /// Fechada: só o Pink, a fala e a onda do som. Com o mouse em cima: tempo, botões e atalhos.
     var linhaNormal: some View {
-        HStack(spacing: 9) {
-            PinkDesenho(fase: gravador.gravando && !estado.fase.ativo ? .gravando : estado.fase).frame(width: 30, height: min(27, linha - 2))
-            Text(gravador.gravando && !estado.fase.ativo ? (topo > 0 ? (gravador.pausado ? "Pausado" : "Gravando") : "") : estado.status)
-                .font(.system(size: 12.5, weight: .medium, design: .rounded))
+        HStack(spacing: 8) {
+            PinkDesenho(fase: gravador.gravando && !estado.fase.ativo ? .gravando : estado.fase)
+                .frame(width: 28, height: min(25, linha - 2))
+            Text(textoIlha)
+                .font(.system(size: topo > 0 ? 12.5 : 11.5, weight: .medium, design: .rounded))
                 .foregroundStyle(.white)
                 .lineLimit(1)
+                .truncationMode(.tail)
                 .contentTransition(.opacity)
-                .animation(.easeInOut(duration: 0.25), value: estado.status)
-            Spacer(minLength: 6)
-            direita
+                .animation(.easeInOut(duration: 0.25), value: textoIlha)
+            Spacer(minLength: 4)
+            if gravador.gravando {
+                Medidor(nivel: gravador.pausado ? 0 : gravador.nivel, cor: .white).frame(width: 30, height: min(14, linha - 8))
+            }
+            if ilha.hover {
+                detalhes.transition(.opacity.combined(with: .move(edge: .trailing)))
+            } else if !gravador.gravando {
+                direitaCompacta
+            }
         }
     }
 
-    @ViewBuilder var direita: some View {
+    /// O que só aparece com o mouse em cima.
+    @ViewBuilder var detalhes: some View {
         if gravador.gravando {
-            // controle da gravação direto na ilha, sem abrir janela
             HStack(spacing: 8) {
-                if !gravador.pausado { Circle().fill(Color.red).frame(width: 7, height: 7).modifier(Pulsar()) }
-                Medidor(nivel: gravador.pausado ? 0 : gravador.nivel, cor: .white).frame(width: topo > 0 ? 40 : 28, height: 12)
-                RelogioGravacao().foregroundStyle(.white).scaleEffect(0.6)
+                RelogioGravacao().foregroundStyle(.white).scaleEffect(0.55).frame(width: 46)
                 Button { gravador.alternarPausa() } label: { Image(systemName: gravador.pausado ? "play.fill" : "pause.fill") }
-                    .buttonStyle(.plain).foregroundStyle(.white).help(gravador.pausado ? "Retomar" : "Pausar")
+                    .buttonStyle(.plain).foregroundStyle(.white).help(gravador.pausado ? "Retomar (espaço no gravador)" : "Pausar (espaço no gravador)")
                 Button { GravadorJanela.shared.alternar() } label: { Image(systemName: "stop.fill") }
                     .buttonStyle(.plain).foregroundStyle(.white).help("Parar e mandar pra revisão")
                 Button { GravadorJanela.shared.mostrar() } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
-                    .buttonStyle(.plain).foregroundStyle(.white.opacity(0.7)).help("Abrir o gravador")
+                    .buttonStyle(.plain).foregroundStyle(.white.opacity(0.75)).help("Abrir o gravador (⌘M marca)")
             }
+            .font(.system(size: 11))
         } else {
-            direitaFase
+            HStack(spacing: 8) {
+                if estado.fase.ativo {
+                    Cronometro(inicio: estado.inicio).font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundStyle(.white.opacity(0.75))
+                }
+                Text("\(Prefs.shared.atalhoBarra.texto) barra · \(Prefs.shared.atalhoVoz.texto) grava")
+                    .font(.system(size: 10.5, weight: .medium)).foregroundStyle(.white.opacity(0.6))
+            }
         }
     }
+
+    /// Fechada e sem gravar: só um sinal de pronto ou de erro.
+    @ViewBuilder var direitaCompacta: some View {
+        switch estado.fase {
+        case .sucesso: Image(systemName: "checkmark.circle.fill").foregroundStyle(Tema.rosa).font(.system(size: 13))
+        case .erro: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.white).font(.system(size: 12))
+        default:
+            if let p = estado.progresso { ProgressView(value: p).progressViewStyle(.linear).tint(Tema.rosa).frame(width: 40) }
+        }
+    }
+
+    @ViewBuilder var direita: some View { direitaFase }
 
     @ViewBuilder var direitaFase: some View {
         switch estado.fase {

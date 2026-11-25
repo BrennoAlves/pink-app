@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Estado.shared.falar(aviso)
         }
         DetectorChamada.shared.aoComecarChamada = { Ilha.shared.perguntarSeGrava() }
+        Estado.shared.gravandoAgora = { Gravador.shared.gravando }
         DetectorChamada.shared.ligar()
 
         let a = AtalhosGlobais.shared
