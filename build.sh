@@ -1,0 +1,60 @@
+#!/bin/zsh
+# Monta Pink.app (Info.plist, ícone gerado do desenho, assinatura ad-hoc) e copia pra ~/Applications.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+swift build -c release
+BIN="$(swift build -c release --show-bin-path)/Pink"
+
+APP=build/Pink.app
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp "$BIN" "$APP/Contents/MacOS/Pink"
+
+# ícone: o próprio app desenha o Pink num quadrado escuro
+ICONSET=build/Pink.iconset
+rm -rf "$ICONSET"
+"$BIN" --icone "$ICONSET"
+iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/Pink.icns"
+
+VERSAO="1.0.$(date +%Y%m%d%H%M)"
+cat > "$APP/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>Pink</string>
+    <key>CFBundleDisplayName</key><string>Pink</string>
+    <key>CFBundleIdentifier</key><string>br.com.f2r.pink</string>
+    <key>CFBundleExecutable</key><string>Pink</string>
+    <key>CFBundleIconFile</key><string>Pink</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>1.0</string>
+    <key>CFBundleVersion</key><string>${VERSAO}</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSUIElement</key><true/>
+    <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSMicrophoneUsageDescription</key><string>O Pink grava suas notas de voz e reuniões pra transcrever</string>
+    <key>CFBundleDevelopmentRegion</key><string>pt-BR</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key><string>br.com.f2r.pink</string>
+            <key>CFBundleURLSchemes</key><array><string>pink</string></array>
+        </dict>
+    </array>
+</dict>
+</plist>
+PLIST
+
+codesign --force --deep -s - "$APP"
+
+DEST="$HOME/Applications/Pink.app"
+mkdir -p "$HOME/Applications"
+pkill -x Pink 2>/dev/null && sleep 0.5 || true
+rm -rf "$DEST"
+cp -R "$APP" "$DEST"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$DEST" >/dev/null 2>&1 || true
+echo "Instalado em $DEST"
+if [[ "${1:-}" != "--sem-abrir" ]]; then open "$DEST"; fi

@@ -1,0 +1,545 @@
+import AppKit
+import SwiftUI
+
+// MARK: 1 Perguntar
+
+struct VistaPerguntar: View {
+    @ObservedObject var m = PainelModelo.shared
+    @Environment(\.colorScheme) var esquema
+    var body: some View {
+        if m.resposta.isEmpty && !m.rodando {
+            Text("Pergunta qualquer coisa. Eu procuro no cérebro e respondo curto, com as notas.")
+                .font(.system(size: 13)).foregroundStyle(.secondary)
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(textoBonito(m.resposta.isEmpty ? "..." : m.resposta))
+                    .font(.system(size: 14))
+                    .foregroundStyle(Tema.tinta(esquema))
+                    .lineSpacing(3)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !m.notas.isEmpty { BotoesNotas(notas: m.notas) }
+            }
+            .padding(.horizontal, 6)
+        }
+    }
+}
+
+/// [[Nome|apelido]] vira só o nome, em rosa.
+func textoBonito(_ s: String) -> AttributedString {
+    var saida = AttributedString()
+    var resto = Substring(s)
+    while let a = resto.range(of: "[["), let b = resto[a.upperBound...].range(of: "]]") {
+        saida += markdownLeve(String(resto[..<a.lowerBound]))
+        let dentro = String(resto[a.upperBound..<b.lowerBound])
+        let partes = dentro.components(separatedBy: "|")
+        var link = AttributedString(partes.count > 1 ? partes[1] : partes[0])
+        link.foregroundColor = Tema.rosa
+        saida += link
+        resto = resto[b.upperBound...]
+    }
+    saida += markdownLeve(String(resto))
+    return saida
+}
+
+private func markdownLeve(_ s: String) -> AttributedString {
+    (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
+}
+
+struct BotoesNotas: View {
+    var notas: [String]
+    var body: some View {
+        FluxoHorizontal(espaco: 6) {
+            ForEach(notas, id: \.self) { n in
+                Button { Cerebro.abrirNota(n) } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "doc.text").font(.system(size: 10))
+                        Text(n).font(.system(size: 11.5, weight: .medium))
+                    }
+                    .foregroundStyle(Tema.rosa)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(Capsule().fill(Tema.rosa.opacity(0.12)))
+                }
+                .buttonStyle(.plain)
+                .help("Abrir no Obsidian")
+            }
+        }
+    }
+}
+
+/// Layout que quebra linha.
+struct FluxoHorizontal: Layout {
+    var espaco: CGFloat = 6
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let w = proposal.width ?? 600
+        var x: CGFloat = 0, y: CGFloat = 0, linha: CGFloat = 0
+        for s in subviews {
+            let t = s.sizeThatFits(.unspecified)
+            if x + t.width > w, x > 0 { x = 0; y += linha + espaco; linha = 0 }
+            x += t.width + espaco; linha = max(linha, t.height)
+        }
+        return CGSize(width: w, height: y + linha)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, linha: CGFloat = 0
+        for s in subviews {
+            let t = s.sizeThatFits(.unspecified)
+            if x + t.width > bounds.maxX, x > bounds.minX { x = bounds.minX; y += linha + espaco; linha = 0 }
+            s.place(at: CGPoint(x: x, y: y), proposal: .unspecified)
+            x += t.width + espaco; linha = max(linha, t.height)
+        }
+    }
+}
+
+// MARK: Revisão (2, 3, 4, 5)
+
+struct VistaRevisao: View {
+    var vazio: String
+    @ObservedObject var m = PainelModelo.shared
+    var body: some View {
+        if m.rodando && !m.temRevisao {
+            Text("Separando fato de pendência...").font(.system(size: 13)).foregroundStyle(.secondary)
+        } else if !m.temRevisao {
+            Text(vazio).font(.system(size: 13)).foregroundStyle(.secondary)
+        } else if m.itens.isEmpty && m.ata == nil {
+            Text("Não achei nada pra guardar.").font(.system(size: 13)).foregroundStyle(.secondary)
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                if !m.itens.isEmpty {
+                    HStack {
+                        Titulo(t: "Revisão · nada gravado ainda")
+                        Spacer()
+                    }
+                }
+                ForEach($m.itens) { $item in CartaoItem(item: $item) }
+                HStack(spacing: 8) {
+                    BotaoPink(titulo: "Gravar selecionados (\(qtd))", primario: true) { m.gravarSelecionados() }
+                        .disabled(qtd == 0 || m.rodando)
+                        .opacity(qtd == 0 ? 0.5 : 1)
+                    BotaoPink(titulo: "Descartar") { m.descartarRevisao() }
+                    Spacer()
+                }
+                .padding(.top, 2)
+            }
+        }
+    }
+    var qtd: Int { m.itens.filter { $0.selecionado && !$0.gravado }.count + (m.ata != nil && m.ataGravada == nil ? 1 : 0) }
+}
+
+struct CartaoItem: View {
+    @Binding var item: ItemRev
+    @ObservedObject var m = PainelModelo.shared
+    @Environment(\.colorScheme) var esquema
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Toggle("", isOn: $item.selecionado)
+                .toggleStyle(.checkbox)
+                .labelsHidden()
+                .disabled(item.gravado)
+                .padding(.top, 3)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Text(item.tipo == .fato ? "fato" : "pendência")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(item.tipo == .pendencia ? .white : Tema.tinta(esquema).opacity(0.7))
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .background(Capsule().fill(item.tipo == .pendencia ? Tema.rosa : Tema.sutil(esquema)))
+                    Button("trocar tipo") { item.trocarTipo() }
+                        .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(.secondary)
+                        .disabled(item.gravado)
+                    Spacer()
+                    situacao
+                }
+                if item.tipo == .fato {
+                    Campo(rotulo: "nota", texto: $item.nota)
+                    Campo(rotulo: "fato", texto: $item.texto, linhas: true)
+                } else {
+                    Campo(rotulo: "título", texto: $item.titulo)
+                    HStack(spacing: 8) {
+                        Campo(rotulo: "com", texto: $item.com)
+                        Campo(rotulo: "cobrar", texto: $item.cobrar).frame(width: 170)
+                    }
+                    Campo(rotulo: "próximo", texto: $item.proximo, linhas: true)
+                }
+                acoesSituacao
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Tema.sutil(esquema).opacity(0.7)))
+        .opacity(item.selecionado || item.gravado ? 1 : 0.55)
+    }
+
+    @ViewBuilder var situacao: some View {
+        switch item.situacao {
+        case .rascunho: EmptyView()
+        case .gravando: ProgressView().controlSize(.mini)
+        case .gravado: Label("gravado", systemImage: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(.green)
+        case .erro: Text("erro").font(.system(size: 11, weight: .semibold)).foregroundStyle(Tema.rosa)
+        case .naoExiste: Text("nota não existe").font(.system(size: 11, weight: .semibold)).foregroundStyle(Tema.rosa)
+        case .parecida: Text("já existe parecida").font(.system(size: 11, weight: .semibold)).foregroundStyle(Tema.rosa)
+        }
+    }
+
+    @ViewBuilder var acoesSituacao: some View {
+        switch item.situacao {
+        case .erro(let e):
+            Text(e).font(.system(size: 11)).foregroundStyle(.secondary).textSelection(.enabled)
+        case .naoExiste(let candidatos):
+            VStack(alignment: .leading, spacing: 6) {
+                Text(candidatos).font(.system(size: 11)).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(6)
+                HStack {
+                    BotaoPink(titulo: "É pessoa nova, criar") { m.gravarUm(item.id, criar: "pessoa") }
+                    Text("ou corrija o nome da nota e grave de novo").font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+            }
+        case .parecida(let s):
+            VStack(alignment: .leading, spacing: 6) {
+                Text(s).font(.system(size: 11)).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(6)
+                BotaoPink(titulo: "Gravar como nova") { m.gravarUm(item.id, nova: true) }
+            }
+        default: EmptyView()
+        }
+    }
+}
+
+struct Campo: View {
+    var rotulo: String
+    @Binding var texto: String
+    var linhas = false
+    @Environment(\.colorScheme) var esquema
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(rotulo).font(.system(size: 11)).foregroundStyle(.secondary).frame(width: 52, alignment: .trailing)
+            TextField("", text: $texto, axis: linhas ? .vertical : .horizontal)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .lineLimit(linhas ? 1...4 : 1...1)
+                .padding(.horizontal, 7).padding(.vertical, 4)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Tema.fundo(esquema)))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Tema.linha(esquema)))
+        }
+    }
+}
+
+// MARK: 3 Voz
+
+struct VistaVoz: View {
+    @ObservedObject var m = PainelModelo.shared
+    @ObservedObject var g = Gravador.shared
+    @ObservedObject var estado = Estado.shared
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                BotaoGravar(gravando: g.gravando) { m.alternarVoz() }
+                if g.gravando {
+                    Cronometro(inicio: g.inicio)
+                    Medidor(nivel: g.nivel).frame(width: 140, height: 18)
+                    Text("Fala. Aperta de novo pra parar.").font(.system(size: 12)).foregroundStyle(.secondary)
+                } else {
+                    Text("Grava, transcreve e manda pro Anotar. Segurar \(Prefs.shared.atalhoVoz.texto) também grava.")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+            }
+            if estado.fase == .transcrevendo { Text("Transcrevendo...").font(.system(size: 12)).foregroundStyle(.secondary) }
+            if m.temRevisao || (m.rodando && !m.transcricao.isEmpty) { VistaRevisao(vazio: "") }
+            if !m.transcricao.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Titulo(t: "Transcrição")
+                    Text(m.transcricao).font(.system(size: 12.5)).foregroundStyle(.secondary).textSelection(.enabled)
+                        .padding(.horizontal, 8)
+                }
+            }
+        }
+    }
+}
+
+struct BotaoGravar: View {
+    var gravando: Bool
+    var acao: () -> Void
+    var body: some View {
+        Button(action: acao) {
+            HStack(spacing: 7) {
+                Circle().fill(gravando ? Color.white : Color.red).frame(width: 10, height: 10)
+                Text(gravando ? "Parar" : "Gravar").font(.system(size: 13, weight: .semibold))
+            }
+            .foregroundStyle(gravando ? .white : .primary)
+            .padding(.horizontal, 14).padding(.vertical, 7)
+            .background(Capsule().fill(gravando ? Color.red : Color.primary.opacity(0.08)))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct Cronometro: View {
+    var inicio: Date?
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
+            Text(tempoTexto(ctx.date.timeIntervalSince(inicio ?? ctx.date)))
+                .font(.system(size: 13, weight: .semibold).monospacedDigit())
+        }
+    }
+}
+
+struct Medidor: View {
+    var nivel: Float
+    var cor: Color = Tema.rosa
+    var body: some View {
+        GeometryReader { g in
+            HStack(alignment: .center, spacing: 2) {
+                ForEach(0..<14, id: \.self) { i in
+                    let limiar = Float(i) / 14
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(nivel > limiar ? cor : cor.opacity(0.18))
+                        .frame(height: g.size.height * (0.35 + 0.65 * CGFloat(sin(Double(i) / 13 * .pi))))
+                }
+            }
+            .frame(maxHeight: .infinity)
+            .animation(.easeOut(duration: 0.08), value: nivel)
+        }
+    }
+}
+
+// MARK: 4 Reunião
+
+struct VistaReuniao: View {
+    @ObservedObject var m = PainelModelo.shared
+    @ObservedObject var g = Gravador.shared
+    @Environment(\.colorScheme) var esquema
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                BotaoGravar(gravando: g.gravando) { m.alternarReuniao() }
+                    .disabled(m.rodando && !g.gravando)
+                if g.gravando {
+                    Circle().fill(.red).frame(width: 8, height: 8).modifier(Pulsar())
+                    Cronometro(inicio: g.inicio)
+                    Medidor(nivel: g.nivel).frame(width: 160, height: 18)
+                } else if !m.temRevisao {
+                    Text("Grava em pedaços de 5 min. No fim eu transcrevo e monto a ata.").font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            if !m.temRevisao {
+                VStack(alignment: .leading, spacing: 4) {
+                    Titulo(t: "Minhas anotações")
+                    TextEditor(text: $m.anotacoesReuniao)
+                        .font(.system(size: 13))
+                        .scrollContentBackground(.hidden)
+                        .padding(6)
+                        .frame(minHeight: 110, maxHeight: 220)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Tema.sutil(esquema)))
+                }
+            }
+            if m.rodando && !g.gravando && !m.temRevisao {
+                Text(Estado.shared.status).font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+            if m.temRevisao, m.ata != nil {
+                VStack(alignment: .leading, spacing: 6) {
+                    Titulo(t: "Ata · nada gravado ainda")
+                    Campo(rotulo: "título", texto: $m.ataTitulo)
+                    Campo(rotulo: "pessoas", texto: $m.ataParticipantes)
+                    Campo(rotulo: "resumo", texto: $m.ataResumo, linhas: true)
+                    Campo(rotulo: "decisões", texto: $m.ataDecisoes, linhas: true)
+                    if let u = m.ataGravada {
+                        Button("Ata gravada, abrir") { NSWorkspace.shared.open(u) }.buttonStyle(.link).font(.system(size: 12))
+                    }
+                }
+                VistaRevisao(vazio: "")
+            }
+        }
+    }
+}
+
+struct Pulsar: ViewModifier {
+    @State private var on = false
+    func body(content: Content) -> some View {
+        content.opacity(on ? 0.25 : 1).scaleEffect(on ? 0.8 : 1.1)
+            .animation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true), value: on)
+            .onAppear { on = true }
+    }
+}
+
+// MARK: 5 Colar
+
+struct VistaColar: View {
+    @ObservedObject var m = PainelModelo.shared
+    @Environment(\.colorScheme) var esquema
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !m.temRevisao {
+                TextEditor(text: $m.colado)
+                    .font(.system(size: 12.5))
+                    .scrollContentBackground(.hidden)
+                    .padding(6)
+                    .frame(minHeight: 150, maxHeight: 300)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Tema.sutil(esquema)))
+                    .overlay(alignment: .topLeading) {
+                        if m.colado.isEmpty {
+                            Text("Cola aqui o trecho do WhatsApp ou e-mail. \"eu\" é você. ⌘↩ envia.")
+                                .font(.system(size: 12.5)).foregroundStyle(.secondary).padding(11).allowsHitTesting(false)
+                        }
+                    }
+                HStack {
+                    BotaoPink(titulo: m.rodando ? "Lendo..." : "Separar itens ⌘↩", primario: true) { m.enviar() }.disabled(m.rodando)
+                    Spacer()
+                }
+            }
+            VistaRevisao(vazio: "")
+        }
+    }
+}
+
+// MARK: 6 Ficha
+
+struct VistaFicha: View {
+    @ObservedObject var m = PainelModelo.shared
+    @Environment(\.colorScheme) var esquema
+    var body: some View {
+        if let f = m.ficha {
+            VStack(alignment: .leading, spacing: 10) {
+                if let n = f.nome, !n.isEmpty {
+                    HStack(spacing: 10) {
+                        Text(n).font(.system(size: 16, weight: .semibold))
+                        Button { Cerebro.abrirNota(n) } label: {
+                            Label("abrir nota", systemImage: "doc.text").font(.system(size: 11.5, weight: .medium)).foregroundStyle(Tema.rosa)
+                        }
+                        .buttonStyle(.plain)
+                        Spacer()
+                    }
+                }
+                Bloco(titulo: "Quem é", linhas: [f.quem ?? ""])
+                Bloco(titulo: "O que está aberto", linhas: f.aberto ?? [])
+                Bloco(titulo: "O que mudou na semana", linhas: f.mudou ?? [])
+                Bloco(titulo: "Pauta", linhas: f.pauta ?? [], numerada: true)
+                let citadas = notasCitadas(([f.quem ?? ""] + (f.aberto ?? []) + (f.mudou ?? []) + (f.pauta ?? [])).joined(separator: " "))
+                if !citadas.isEmpty { BotoesNotas(notas: citadas) }
+            }
+        } else {
+            Text(m.rodando ? "Montando a ficha..." : "Ex. \"reunião com o Gustavo\". Eu trago quem é, o que está aberto, o que mudou e uma pauta.")
+                .font(.system(size: 13)).foregroundStyle(.secondary)
+        }
+    }
+}
+
+struct Bloco: View {
+    var titulo: String
+    var linhas: [String]
+    var numerada = false
+    @Environment(\.colorScheme) var esquema
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(titulo).font(.system(size: 11, weight: .semibold)).foregroundStyle(Tema.rosa)
+            if linhas.filter({ !$0.isEmpty }).isEmpty {
+                Text("nada no cérebro").font(.system(size: 12.5)).foregroundStyle(.secondary)
+            }
+            ForEach(Array(linhas.filter { !$0.isEmpty }.enumerated()), id: \.offset) { i, l in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(numerada ? "\(i + 1)." : "•").font(.system(size: 12.5)).foregroundStyle(.secondary)
+                    Text(textoBonito(l)).font(.system(size: 13)).textSelection(.enabled)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Tema.sutil(esquema).opacity(0.7)))
+    }
+}
+
+// MARK: 7 Drive
+
+struct VistaDrive: View {
+    @ObservedObject var m = PainelModelo.shared
+    var body: some View {
+        if m.drive.isEmpty {
+            Text(m.rodando ? "Procurando no Drive..." : (m.buscouDrive ? "Nada no catálogo do Drive com isso." : "Digita o nome do arquivo e aperta ↩."))
+                .font(.system(size: 13)).foregroundStyle(.secondary)
+        } else {
+            VStack(alignment: .leading, spacing: 2) {
+                Titulo(t: "\(m.drive.count) arquivos")
+                ForEach(m.drive) { d in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Linha(letra: letra(d), titulo: d.nome, sub: d.detalhe, atalho: d.link.isEmpty ? "" : "abrir ↗")
+                        if !d.resumo.isEmpty {
+                            Text(d.resumo).font(.system(size: 11.5)).foregroundStyle(.secondary).padding(.leading, 45).lineLimit(2)
+                        }
+                    }
+                    .onTapGesture { if let u = URL(string: d.link) { NSWorkspace.shared.open(u) } }
+                }
+            }
+        }
+    }
+    func letra(_ d: DriveItem) -> String {
+        let l = d.detalhe.lowercased()
+        if l.contains("pdf") { return "P" }
+        if l.contains("planilha") || l.contains("xls") { return "X" }
+        if l.contains("documento") || l.contains("doc") { return "D" }
+        return "A"
+    }
+}
+
+// MARK: 8 Pendências
+
+struct VistaPendencias: View {
+    @ObservedObject var m = PainelModelo.shared
+    @Environment(\.colorScheme) var esquema
+    var body: some View {
+        let lista = m.pendenciasFiltradas
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Titulo(t: m.rodando && lista.isEmpty ? "Carregando..." : "\(lista.count) pendências")
+                Spacer()
+                Button("hoje") { m.texto = "hoje"; m.carregarPendencias() }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(Tema.rosa)
+                Button("todas") { m.texto = ""; m.carregarPendencias() }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            ForEach(lista) { p in LinhaPendencia(p: p) }
+        }
+    }
+}
+
+struct LinhaPendencia: View {
+    var p: Pendencia
+    @ObservedObject var m = PainelModelo.shared
+    @State private var hover = false
+    @Environment(\.colorScheme) var esquema
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 11) {
+                Quadradinho(letra: p.status == "aguardando" ? "E" : "A", destaque: p.atrasada)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(p.titulo).font(.system(size: 13.5, weight: .medium)).lineLimit(2)
+                    Text([p.com.isEmpty ? nil : "com \(p.com)", p.status, p.cobrar.isEmpty ? nil : "cobrar \(p.cobrar)"]
+                        .compactMap { $0 }.joined(separator: " · "))
+                        .font(.system(size: 11.5)).foregroundStyle(p.atrasada ? Tema.rosa : .secondary)
+                    if !p.proximo.isEmpty {
+                        Text("próximo \(p.proximo)").font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(3)
+                    }
+                }
+                Spacer(minLength: 6)
+            }
+            HStack(spacing: 6) {
+                Spacer().frame(width: 30)
+                BotaoPink(titulo: m.cobradas.contains(p.id) ? "cobrado" : "cobrei") { m.cobrei(p) }
+                    .disabled(m.cobradas.contains(p.id))
+                BotaoPink(titulo: "rascunho de cobrança") { m.rascunho(p) }
+                BotaoPink(titulo: m.confirmando == p.id ? "confirmar, resolvida?" : "resolvida", primario: m.confirmando == p.id) { m.resolvida(p) }
+                Button { Cerebro.abrirNota(p.id) } label: { Image(systemName: "arrow.up.right.square") }
+                    .buttonStyle(.plain).foregroundStyle(.secondary).help("Abrir a nota")
+            }
+            .opacity(hover || m.confirmando == p.id || m.rascunhos[p.id] != nil ? 1 : 0.55)
+            if let r = m.rascunhos[p.id] {
+                HStack(alignment: .top) {
+                    Text(r.isEmpty ? "Escrevendo..." : r).font(.system(size: 12.5)).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    BotaoPink(titulo: "copiar") { m.copiar(r) }.disabled(r.isEmpty)
+                }
+                .padding(8)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Tema.rosa.opacity(0.08)))
+                .padding(.leading, 37)
+            }
+        }
+        .padding(.horizontal, 8).padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(hover ? Tema.sutil(esquema) : .clear))
+        .onHover { hover = $0 }
+    }
+}

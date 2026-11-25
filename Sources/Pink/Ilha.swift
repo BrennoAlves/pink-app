@@ -1,0 +1,201 @@
+import AppKit
+import Combine
+import SwiftUI
+
+/// Pílula preta no topo da tela, estilo Dynamic Island. Não rouba foco, fica acima de tudo, em todos os espaços.
+@MainActor
+final class Ilha: ObservableObject {
+    static let shared = Ilha()
+
+    @Published var expandida = false
+    @Published var aberta = false
+    @Published var topoNotch: CGFloat = 0
+    @Published var larguraNotch: CGFloat = 0
+
+    private(set) var janela: NSPanel!
+    private var sacola = Set<AnyCancellable>()
+    private var fechar: DispatchWorkItem?
+
+    let tamanho = NSSize(width: 560, height: 260)
+
+    func montar() {
+        let p = NSPanel(contentRect: NSRect(origin: .zero, size: tamanho),
+                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        p.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 8)
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        p.backgroundColor = .clear
+        p.isOpaque = false
+        p.hasShadow = false
+        p.hidesOnDeactivate = false
+        p.becomesKeyOnlyIfNeeded = true
+        p.isFloatingPanel = true
+        p.contentView = NSHostingView(rootView: IlhaVista())
+        janela = p
+        posicionar()
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in
+            Task { @MainActor in Ilha.shared.posicionar() }
+        }
+        Estado.shared.$visivelIlha
+            .removeDuplicates()
+            .sink { [weak self] v in self?.mudar(v) }
+            .store(in: &sacola)
+    }
+
+    func posicionar() {
+        guard let tela = NSScreen.screens.first, let janela else { return }
+        let f = tela.frame
+        topoNotch = tela.safeAreaInsets.top
+        if topoNotch > 0, let e = tela.auxiliaryTopLeftArea, let d = tela.auxiliaryTopRightArea {
+            larguraNotch = f.width - e.width - d.width
+        } else {
+            larguraNotch = 0
+        }
+        janela.setFrame(NSRect(x: f.midX - tamanho.width / 2, y: f.maxY - tamanho.height, width: tamanho.width, height: tamanho.height), display: true)
+    }
+
+    private func mudar(_ visivel: Bool) {
+        fechar?.cancel()
+        if visivel {
+            posicionar()
+            janela.orderFrontRegardless()
+            DispatchQueue.main.async {
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.68)) { self.aberta = true }
+            }
+        } else {
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) {
+                aberta = false
+                expandida = false
+            }
+            let w = DispatchWorkItem { [weak self] in self?.janela.orderOut(nil) }
+            fechar = w
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: w)
+        }
+    }
+
+    func clicar() {
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.72)) { expandida.toggle() }
+        if !expandida && !Estado.shared.fase.ativo {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                if !Ilha.shared.expandida && !Estado.shared.fase.ativo { Estado.shared.entrar(.parado) }
+            }
+        }
+    }
+}
+
+struct IlhaVista: View {
+    @ObservedObject var estado = Estado.shared
+    @ObservedObject var ilha = Ilha.shared
+
+    var topo: CGFloat { ilha.topoNotch }
+    var linha: CGFloat { 34 }
+    var largura: CGFloat {
+        if !ilha.aberta { return max(ilha.larguraNotch, 120) }
+        if ilha.expandida { return 480 }
+        return max(ilha.larguraNotch + 40, 360)
+    }
+    var altura: CGFloat {
+        if !ilha.aberta { return max(topo, 4) }
+        return topo + linha + (ilha.expandida ? 132 : 0)
+    }
+    var corFundo: Color { estado.fase == .erro ? Tema.rosa : .black }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack(alignment: .top) {
+                UnevenRoundedRectangle(bottomLeadingRadius: ilha.expandida ? 26 : 18, bottomTrailingRadius: ilha.expandida ? 26 : 18, style: .continuous)
+                    .fill(corFundo)
+                    .shadow(color: .black.opacity(ilha.aberta ? 0.35 : 0), radius: 10, y: 4)
+                VStack(spacing: 0) {
+                    Color.clear.frame(height: topo)
+                    linhaPrincipal
+                        .frame(height: linha)
+                        .padding(.horizontal, 14)
+                    if ilha.expandida { expandido.transition(.opacity) }
+                }
+                .opacity(ilha.aberta ? 1 : 0)
+            }
+            .frame(width: largura, height: altura)
+            .modifier(Tremor(vezes: CGFloat(estado.tremer)))
+            .animation(.linear(duration: 0.5), value: estado.tremer)
+            .animation(.spring(response: 0.4, dampingFraction: 0.75), value: estado.fase)
+            .contentShape(Rectangle())
+            .onTapGesture { ilha.clicar() }
+            Spacer(minLength: 0)
+        }
+        .frame(width: ilha.tamanho.width, height: ilha.tamanho.height, alignment: .top)
+        .environment(\.colorScheme, .dark)
+    }
+
+    var linhaPrincipal: some View {
+        HStack(spacing: 9) {
+            PinkDesenho(fase: estado.fase).frame(width: 30, height: 27)
+            Text(estado.status)
+                .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .contentTransition(.opacity)
+                .animation(.easeInOut(duration: 0.25), value: estado.status)
+            Spacer(minLength: 6)
+            direita
+        }
+    }
+
+    @ViewBuilder var direita: some View {
+        switch estado.fase {
+        case .gravando:
+            HStack(spacing: 7) {
+                Circle().fill(Color.red).frame(width: 7, height: 7).modifier(Pulsar())
+                Medidor(nivel: estado.nivel ?? 0, cor: .white).frame(width: 46, height: 14)
+                Cronometro(inicio: estado.inicio).foregroundStyle(.white)
+            }
+        case .sucesso:
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(Tema.rosa).font(.system(size: 15))
+        case .erro:
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.white).font(.system(size: 13))
+        case .parado:
+            EmptyView()
+        default:
+            if let p = estado.progresso {
+                ProgressView(value: p).progressViewStyle(.linear).tint(Tema.rosa).frame(width: 60)
+            } else {
+                Cronometro(inicio: estado.inicio)
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.7))
+            }
+        }
+    }
+
+    var expandido: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(textoBonito(estado.resultadoCurto.isEmpty ? estado.fala : estado.resultadoCurto))
+                .font(.system(size: 12.5))
+                .foregroundStyle(.white.opacity(0.9))
+                .lineLimit(5)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack {
+                Spacer()
+                Button {
+                    Ilha.shared.expandida = false
+                    Painel.shared.mostrar()
+                } label: {
+                    Text("abrir no Pink").font(.system(size: 12, weight: .semibold)).foregroundStyle(.black)
+                        .padding(.horizontal, 12).padding(.vertical, 5)
+                        .background(Capsule().fill(Color.white))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 6)
+        .padding(.bottom, 14)
+    }
+}
+
+/// Treme a ilha quando dá erro.
+struct Tremor: GeometryEffect {
+    var vezes: CGFloat
+    var animatableData: CGFloat { get { vezes } set { vezes = newValue } }
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        ProjectionTransform(CGAffineTransform(translationX: 7 * sin(vezes * .pi * 6), y: 0))
+    }
+}
