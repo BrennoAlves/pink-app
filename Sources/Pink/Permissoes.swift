@@ -41,6 +41,17 @@ final class Permissoes: ObservableObject {
         }
     }
 
+    /// O macOS guarda a permissão em memória enquanto o app está aberto; depois de liberar nos Ajustes
+    /// o Pink precisa reabrir pra enxergar.
+    func reabrir() {
+        let caminho = Bundle.main.bundlePath.replacingOccurrences(of: "'", with: "'\\''")
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "sleep 0.6; /usr/bin/open '\(caminho)'"]
+        try? p.run()
+        NSApp.terminate(nil)
+    }
+
     func abrirAjustesMicrofone() {
         let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!
         NSWorkspace.shared.open(u)

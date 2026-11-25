@@ -35,6 +35,9 @@ final class MenuBarra: NSObject, NSMenuDelegate {
         Permissoes.shared.atualizar()
         if Permissoes.shared.microfone != .liberado {
             menu.addItem(acao("Liberar o microfone...", #selector(liberarMicrofone)))
+            if Permissoes.shared.microfone == .negado {
+                menu.addItem(acao("Já liberei, reabrir o Pink", #selector(reabrir)))
+            }
             menu.addItem(.separator())
         }
         let total = e.pendenciasAbertas.map { "\($0) pendências abertas" } ?? "Pendências"
@@ -79,6 +82,7 @@ final class MenuBarra: NSObject, NSMenuDelegate {
     @objc func abrirModo(_ s: NSMenuItem) { Painel.shared.mostrar(Modo(rawValue: s.tag)) }
     @objc func alternarMascote() { Prefs.shared.mascote.toggle(); Mascote.shared.atualizar() }
     @objc func liberarMicrofone() { Permissoes.shared.pedirMicrofone() }
+    @objc func reabrir() { Permissoes.shared.reabrir() }
     @objc func preferencias() { AppDelegate.shared?.abrirPreferencias() }
     @objc func sair() { NSApp.terminate(nil) }
 }
@@ -194,10 +198,13 @@ struct PreferenciasVista: View {
                     HStack {
                         Text(perm.texto).foregroundStyle(perm.microfone == .liberado ? Color.secondary : Tema.rosa)
                         if perm.microfone == .naoPedido { Button("Pedir acesso") { perm.pedirMicrofone() } }
-                        if perm.microfone == .negado { Button("Abrir Ajustes") { perm.abrirAjustesMicrofone() } }
+                        if perm.microfone == .negado {
+                            Button("Abrir Ajustes") { perm.abrirAjustesMicrofone() }
+                            Button("Já liberei, reabrir") { perm.reabrir() }
+                        }
                     }
                 }
-                Text("É a única permissão que o Pink usa, pra gravar nota de voz e reunião.")
+                Text("É a única permissão que o Pink usa, pra gravar nota de voz e reunião. Depois de liberar nos Ajustes, o Pink precisa reabrir pra enxergar.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Atalhos") {

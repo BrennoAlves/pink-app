@@ -37,7 +37,7 @@ final class Gravador: NSObject, ObservableObject {
         guard await permissao() else {
             Permissoes.shared.atualizar()
             if Permissoes.shared.microfone == .negado { Permissoes.shared.abrirAjustesMicrofone() }
-            throw NSError(domain: "pink", code: 1, userInfo: [NSLocalizedDescriptionKey: "Sem acesso ao microfone. Libere em Ajustes do Sistema, Privacidade, Microfone."])
+            throw NSError(domain: "pink", code: 1, userInfo: [NSLocalizedDescriptionKey: "Sem acesso ao microfone. Libere em Ajustes, Privacidade, Microfone; se já liberou, reabra o Pink pelo menu."])
         }
         try FileManager.default.createDirectory(atPath: Prefs.shared.audios, withIntermediateDirectories: true)
         base = "\(Hoje.formatar(Date(), "yyyy-MM-dd-HH-mm"))-\(sufixo)"

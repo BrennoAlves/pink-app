@@ -234,6 +234,7 @@ struct AvisoMicrofone: View {
                     .font(.system(size: 12.5))
                 Spacer()
                 BotaoPink(titulo: perm.microfone == .negado ? "Abrir Ajustes" : "Liberar microfone", primario: true) { perm.pedirMicrofone() }
+                if perm.microfone == .negado { BotaoPink(titulo: "Já liberei, reabrir") { perm.reabrir() } }
             }
             .padding(9)
             .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Tema.rosa.opacity(0.1)))

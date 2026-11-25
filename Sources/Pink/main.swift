@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import SwiftUI
 
@@ -90,6 +91,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         case "ilha":
             if q["expandir"] == "1" && !Ilha.shared.expandida { Ilha.shared.clicar() }
+        case "diagnostico":
+            let st = AVCaptureDevice.authorizationStatus(for: .audio)
+            let nomes = [0: "naoPedido", 1: "restrito", 2: "negado", 3: "liberado"]
+            let txt = "microfone \(nomes[st.rawValue] ?? "\(st.rawValue)")\nbundle \(Bundle.main.bundlePath)\nid \(Bundle.main.bundleIdentifier ?? "-")\ndispositivos \(AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone], mediaType: .audio, position: .unspecified).devices.map(\.localizedName))\n"
+            try? txt.write(toFile: q["saida"] ?? NSTemporaryDirectory() + "pink-diag.txt", atomically: true, encoding: .utf8)
         case "foto":
             let saida = q["saida"] ?? NSTemporaryDirectory() + "pink.png"
             let alvo: NSWindow? = {
