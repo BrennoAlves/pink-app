@@ -96,6 +96,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let nomes = [0: "naoPedido", 1: "restrito", 2: "negado", 3: "liberado"]
             let txt = "microfone \(nomes[st.rawValue] ?? "\(st.rawValue)")\nbundle \(Bundle.main.bundlePath)\nid \(Bundle.main.bundleIdentifier ?? "-")\ndispositivos \(AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone], mediaType: .audio, position: .unspecified).devices.map(\.localizedName))\n"
             try? txt.write(toFile: q["saida"] ?? NSTemporaryDirectory() + "pink-diag.txt", atomically: true, encoding: .utf8)
+        case "tecla":
+            // gancho de teste: manda uma tecla pela mesma porta do teclado (sendEvent da janela)
+            if let j = Painel.shared.janela, let c = UInt16(q["codigo"] ?? "") {
+                var f: NSEvent.ModifierFlags = []
+                if q["shift"] == "1" { f.insert(.shift) }
+                if q["cmd"] == "1" { f.insert(.command) }
+                let ch = q["char"] ?? (c == 48 ? "\t" : c == 53 ? "\u{1b}" : "")
+                if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: f, timestamp: ProcessInfo.processInfo.systemUptime,
+                                            windowNumber: j.windowNumber, context: nil, characters: ch, charactersIgnoringModifiers: ch,
+                                            isARepeat: false, keyCode: c) {
+                    j.sendEvent(e)
+                }
+            }
         case "foto":
             let saida = q["saida"] ?? NSTemporaryDirectory() + "pink.png"
             let alvo: NSWindow? = {

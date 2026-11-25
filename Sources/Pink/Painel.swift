@@ -4,6 +4,24 @@ import SwiftUI
 final class PainelJanela: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    /// Toda tecla da janela passa aqui antes do campo de texto: tab, esc, setas e ⌘1 a ⌘8 são do Pink.
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, MainActor.assumeIsolated({ Painel.shared.tecla(event) }) { return }
+        super.sendEvent(event)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, MainActor.assumeIsolated({ Painel.shared.tecla(event) }) { return true }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    /// Esc padrão de painel fecha a janela; aqui quem decide é o Pink.
+    override func cancelOperation(_ sender: Any?) {
+        let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: windowNumber,
+                                 context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)
+        if let e { _ = MainActor.assumeIsolated { Painel.shared.tecla(e) } }
+    }
 }
 
 /// Barra de comando flutuante (⌥⇧P).
@@ -13,7 +31,6 @@ final class Painel: NSObject, NSWindowDelegate {
 
     let largura: CGFloat = 700
     private(set) var janela: PainelJanela!
-    private var monitor: Any?
     private var altura: CGFloat = 110
     private var visivelTela: NSRect = .zero
     private var topo: CGFloat = 0
@@ -59,14 +76,12 @@ final class Painel: NSObject, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
         janela.makeKeyAndOrderFront(nil)
         PainelModelo.shared.foco += 1
-        instalarTeclado()
         Estado.shared.atualizarPendencias()
     }
 
     func esconder() {
         fixo = false
         janela?.orderOut(nil)
-        if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
         let m = PainelModelo.shared
         if !m.rodando && !m.temRevisao && m.modo != .reuniao { m.voltarInicio() }
     }
@@ -89,22 +104,16 @@ final class Painel: NSObject, NSWindowDelegate {
         j.setFrame(f, display: true, animate: false)
     }
 
-    private func instalarTeclado() {
-        guard monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
-            guard let self, e.window === self.janela else { return e }
-            return self.tecla(e) ? nil : e
-        }
-    }
-
     /// true = engoliu a tecla.
-    private func tecla(_ e: NSEvent) -> Bool {
+    func tecla(_ e: NSEvent) -> Bool {
         let m = PainelModelo.shared
         let cmd = e.modifierFlags.contains(.command)
         let vazio = m.texto.isEmpty
         switch Int(e.keyCode) {
-        case 53: // esc
-            if m.rodando { m.cancelar() } else { esconder() }
+        case 53: // esc: cancela o que roda, senão volta pra lista, e na lista fecha
+            if m.rodando { m.cancelar() }
+            else if !m.inicio || !m.texto.isEmpty { m.texto = ""; m.voltarInicio() }
+            else { esconder() }
             return true
         case 48: // tab
             m.proximoModo(e.modifierFlags.contains(.shift) ? -1 : 1)
@@ -261,7 +270,7 @@ struct PainelRaiz: View {
                 Text("tab modo")
                 Text(m.modo == .colar ? "⌘↩ envia" : "↩ envia")
                 Text("⌘1 a ⌘8")
-                Text("esc fecha")
+                Text(m.inicio && m.texto.isEmpty ? "esc fecha" : "esc volta")
             }
             .font(.system(size: 11))
             .foregroundStyle(.secondary)
