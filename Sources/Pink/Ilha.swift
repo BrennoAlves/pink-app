@@ -2,6 +2,11 @@ import AppKit
 import Combine
 import SwiftUI
 
+/// Painel que pode ficar em cima da barra de menu (o AppKit empurra janelas pra baixo dela).
+final class IlhaPainel: NSPanel {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+}
+
 /// Pílula preta no topo da tela, estilo Dynamic Island. Não rouba foco, fica acima de tudo, em todos os espaços.
 @MainActor
 final class Ilha: ObservableObject {
@@ -11,6 +16,8 @@ final class Ilha: ObservableObject {
     @Published var aberta = false
     @Published var topoNotch: CGFloat = 0
     @Published var larguraNotch: CGFloat = 0
+    /// Altura da barra de menu (tela sem notch: a ilha mora dentro dela).
+    @Published var alturaMenu: CGFloat = 24
     /// Outro app ligou o microfone: a ilha pergunta se grava. Some sozinha em 20 s.
     @Published var perguntaChamada = false
 
@@ -21,7 +28,7 @@ final class Ilha: ObservableObject {
     let tamanho = NSSize(width: 560, height: 260)
 
     func montar() {
-        let p = NSPanel(contentRect: NSRect(origin: .zero, size: tamanho),
+        let p = IlhaPainel(contentRect: NSRect(origin: .zero, size: tamanho),
                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 8)
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
@@ -41,10 +48,13 @@ final class Ilha: ObservableObject {
         // e enquanto o Brenno deixar ela aberta
         Estado.shared.$fase
             .combineLatest($expandida, Prefs.shared.$mostrarIlha, Gravador.shared.$gravando)
-            .combineLatest($perguntaChamada)
-            .map { a, pergunta in
+            .combineLatest($perguntaChamada, GravadorJanela.shared.$visivel)
+            .map { a, pergunta, walkie in
                 let (fase, expandida, mostrar, gravando) = a
-                return pergunta || gravando || (mostrar && (fase != .parado || expandida))
+                // com o gravador aberto na tela, a ilha não repete a gravação
+                if pergunta { return true }
+                if gravando && !walkie { return true }
+                return mostrar && ((fase != .parado && !(gravando && walkie)) || expandida)
             }
             .removeDuplicates()
             .sink { [weak self] v in self?.mudar(v) }
@@ -55,6 +65,7 @@ final class Ilha: ObservableObject {
         guard let tela = NSScreen.screens.first, let janela else { return }
         let f = tela.frame
         topoNotch = tela.safeAreaInsets.top
+        alturaMenu = max(22, tela.frame.maxY - tela.visibleFrame.maxY)
         if topoNotch > 0, let e = tela.auxiliaryTopLeftArea, let d = tela.auxiliaryTopRightArea {
             larguraNotch = f.width - e.width - d.width
         } else {
@@ -99,11 +110,13 @@ struct IlhaVista: View {
     @ObservedObject var ilha = Ilha.shared
 
     var topo: CGFloat { ilha.topoNotch }
-    var linha: CGFloat { 34 }
+    /// Com notch a linha fica embaixo dele; sem notch, a pílula cabe na própria barra de menu.
+    var linha: CGFloat { topo > 0 ? 34 : ilha.alturaMenu }
     var largura: CGFloat {
         if !ilha.aberta { return max(ilha.larguraNotch, 120) }
         if ilha.expandida { return 480 }
-        return max(ilha.larguraNotch + 40, 360)
+        // sem notch ela mora na barra de menu: estreita, pra não cobrir os menus nem os ícones da direita
+        return topo > 0 ? max(ilha.larguraNotch + 40, 360) : 280
     }
     var altura: CGFloat {
         if !ilha.aberta { return max(topo, 4) }
@@ -163,8 +176,8 @@ struct IlhaVista: View {
 
     var linhaNormal: some View {
         HStack(spacing: 9) {
-            PinkDesenho(fase: gravador.gravando && !estado.fase.ativo ? .gravando : estado.fase).frame(width: 30, height: 27)
-            Text(gravador.gravando && !estado.fase.ativo ? (gravador.pausado ? "Pausado" : "Gravando") : estado.status)
+            PinkDesenho(fase: gravador.gravando && !estado.fase.ativo ? .gravando : estado.fase).frame(width: 30, height: min(27, linha - 2))
+            Text(gravador.gravando && !estado.fase.ativo ? (topo > 0 ? (gravador.pausado ? "Pausado" : "Gravando") : "") : estado.status)
                 .font(.system(size: 12.5, weight: .medium, design: .rounded))
                 .foregroundStyle(.white)
                 .lineLimit(1)
@@ -180,7 +193,7 @@ struct IlhaVista: View {
             // controle da gravação direto na ilha, sem abrir janela
             HStack(spacing: 8) {
                 if !gravador.pausado { Circle().fill(Color.red).frame(width: 7, height: 7).modifier(Pulsar()) }
-                Medidor(nivel: gravador.pausado ? 0 : gravador.nivel, cor: .white).frame(width: 40, height: 14)
+                Medidor(nivel: gravador.pausado ? 0 : gravador.nivel, cor: .white).frame(width: topo > 0 ? 40 : 28, height: 12)
                 RelogioGravacao().foregroundStyle(.white).scaleEffect(0.6)
                 Button { gravador.alternarPausa() } label: { Image(systemName: gravador.pausado ? "play.fill" : "pause.fill") }
                     .buttonStyle(.plain).foregroundStyle(.white).help(gravador.pausado ? "Retomar" : "Pausar")

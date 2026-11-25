@@ -28,11 +28,12 @@ final class GravadorJanela: ObservableObject {
     @Published var confirmandoDescarte = false
     @Published var erro: String?
     @Published private(set) var parando = false
+    /// A janela do gravador está na tela (a ilha some com a gravação enquanto ela estiver).
+    @Published private(set) var visivel = false
 
     private var janela: GravadorPainel?
     var gravador: Gravador { Gravador.shared }
 
-    var visivel: Bool { janela?.isVisible == true }
 
     func mostrar() {
         if janela == nil {
@@ -64,9 +65,17 @@ final class GravadorJanela: ObservableObject {
         }
         janela?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        visivel = true
     }
 
-    func esconder() { janela?.orderOut(nil) }
+    /// Minimiza: a gravação continua e o controle passa pra ilha, lá em cima.
+    func esconder() {
+        janela?.orderOut(nil)
+        visivel = false
+        if gravador.gravando { Estado.shared.falar("Tô gravando. O controle tá lá em cima.") }
+    }
+
+    func alternarJanela() { visivel ? esconder() : mostrar() }
 
     /// A janela acompanha a altura do conteúdo, presa pelo topo.
     func ajustar(_ h: CGFloat) {
@@ -165,9 +174,11 @@ struct GravadorVista: View {
                 .labelsHidden()
                 .frame(width: 200)
                 Spacer()
-                Button { c.esconder() } label: { Image(systemName: "minus") }
-                    .buttonStyle(.plain).foregroundStyle(.secondary)
-                    .help("Esconder (a gravação continua)")
+                Button { c.esconder() } label: {
+                    Label("Minimizar", systemImage: "arrow.down.right.and.arrow.up.left").font(.system(size: 11, weight: .medium))
+                }
+                .buttonStyle(.bordered).controlSize(.small)
+                .help("Minimiza pra ilha lá em cima. A gravação continua. (esc)")
             }
 
             TextField(c.tipo == .reuniao ? "Título da reunião (opcional)" : "Do que é essa nota (opcional)", text: $c.titulo)
