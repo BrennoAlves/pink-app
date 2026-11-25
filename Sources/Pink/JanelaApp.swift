@@ -134,10 +134,8 @@ struct Lateral: View {
                 .frame(maxWidth: 208)
                 .id(fala)
                 .transition(.scale(scale: 0.95, anchor: .bottom).combined(with: .opacity))
-            ZStack {
-                PinkDesenho(fase: estado.fase.ativo ? estado.fase : c.humor.fase).frame(width: 128, height: 116)
-                Acessorios(humor: c.humor, ganhos: c.acessorios, pilha: estado.pendenciasAbertas ?? 0).frame(width: 128, height: 116)
-            }
+            Bicho(humor: c.humor, fase: estado.fase.ativo ? estado.fase : c.humor.fase, ganhos: c.acessorios, pilha: estado.pendenciasAbertas ?? 0)
+                .frame(width: 128, height: 116)
         }
         .frame(height: 216, alignment: .bottom)
         .frame(maxWidth: .infinity)

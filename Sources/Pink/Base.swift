@@ -139,6 +139,7 @@ final class Prefs: ObservableObject {
 
 extension Notification.Name {
     static let atalhosMudaram = Notification.Name("pink.atalhosMudaram")
+    static let mascoteMenu = Notification.Name("pink.mascoteMenu")
     static let pendenciasMudaram = Notification.Name("pink.pendenciasMudaram")
 }
 

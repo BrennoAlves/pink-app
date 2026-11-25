@@ -131,15 +131,35 @@ struct PinkDesenho: View {
     var animado = true
     /// Silhueta preta (pro ícone da barra de menu).
     var silhueta = false
+    /// Olho fechado e respiração funda (cochilando).
+    var dormindo = false
+    /// Sobrancelha mais baixa e cabeça virada (emburrado).
+    var bravo = false
 
     var body: some View {
         if animado {
             TimelineView(.animation) { ctx in
-                corpo(Pose.para(fase, t: ctx.date.timeIntervalSinceReferenceDate))
+                corpo(ajustar(Pose.para(fase, t: ctx.date.timeIntervalSinceReferenceDate), t: ctx.date.timeIntervalSinceReferenceDate))
             }
         } else {
-            corpo(Pose.para(fase, t: 0.5))
+            corpo(ajustar(Pose.para(fase, t: 0.5), t: 0.5))
         }
+    }
+
+    private func ajustar(_ p0: Pose, t: Double) -> Pose {
+        var p = p0
+        if dormindo {
+            p.piscar = 0.12
+            p.respiro = 1 + 0.035 * CGFloat(sin(t * 1.1))
+            p.cabecaGiro = 9
+            p.cabecaY = 5
+            p.rabo = 2 * sin(t * 0.8)
+        }
+        if bravo {
+            p.cabecaGiro = -9
+            p.rabo = 14 * sin(t * 6)
+        }
+        return p
     }
 
     private func cor(_ hex: UInt32, _ o: Double = 1) -> Color { silhueta ? .black : Color(hex: hex, opacity: o) }

@@ -187,6 +187,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if q["expandir"] == "1" && !Ilha.shared.expandida { Ilha.shared.clicar() }
             if q["expandir"] == "0" && Ilha.shared.expandida { Ilha.shared.clicar() }
             if let h = q["hover"] { Ilha.shared.hover = h == "1" }
+        case "mascote":
+            if let l = q["ligar"] { Prefs.shared.mascote = l == "1"; Mascote.shared.atualizar() }
+            if let h = q["humor"] { Companheiro.shared.humorForcado = Humor(rawValue: h) }
+            if let r = q["recado"] {
+                Companheiro.shared.recadoDeTeste(r.isEmpty ? nil : Recado(tema: "teste", texto: r, urgencia: 2, acao: .hoje, rotuloAcao: "Abrir o Hoje"))
+            }
+            if q["menu"] != nil { NotificationCenter.default.post(name: .mascoteMenu, object: q["menu"] == "1") }
+        case "folha-mascote":
+            let r = ImageRenderer(content: FolhaMascote())
+            r.scale = 2
+            if let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
+                try? rep.representation(using: .png, properties: [:])?.write(to: AppDelegate.saidaDeTeste(q["saida"], padrao: "folha.png"))
+            }
         case "gravador":
             // mostra o gravador; gravar=1 grava de verdade e descartar=1 apaga o que gravou (pra fotografar os estados)
             let gj = GravadorJanela.shared
@@ -218,7 +231,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             JanelaApp.shared.mostrar(Secao(rawValue: q["secao"] ?? "hoje"), gravacao: q["gravacao"], pessoa: q["pessoa"])
         case "foto":
             let alvo: NSWindow? = q["janela"] == "ilha" ? Ilha.shared.janela : (q["janela"] == "app" ? JanelaApp.shared.janela
-                                  : (q["janela"] == "gravador" ? GravadorJanela.shared.janelaDeTeste : Painel.shared.janela))
+                                  : (q["janela"] == "gravador" ? GravadorJanela.shared.janelaDeTeste
+                                     : (q["janela"] == "mascote" ? Mascote.shared.janelaDeTeste : Painel.shared.janela)))
             if q["janela"] != nil, let w = alvo {
                 fotoJanela(w, AppDelegate.saidaDeTeste(q["saida"], padrao: "foto.png"))
             } else if let v = alvo?.contentView { foto(v, AppDelegate.saidaDeTeste(q["saida"], padrao: "foto.png")) }

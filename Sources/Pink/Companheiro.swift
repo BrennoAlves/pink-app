@@ -88,7 +88,7 @@ final class Companheiro: ObservableObject {
     private var ultimaAbertas: Int?
     private var vistas: Set<String> = []
 
-    static let todosAcessorios = ["gravata", "óculos escuros", "cartola", "coroa"]
+    static let todosAcessorios = ["gravata", "tapa-olho", "cartola", "coroa"]
 
     func ligar() {
         acessorios = d.stringArray(forKey: "mascote.acessorios") ?? []
@@ -111,7 +111,12 @@ final class Companheiro: ObservableObject {
         return Gravador.shared.gravando || DetectorChamada.shared.microfoneEmUso || Companheiro.telaCheia()
     }
 
+    /// Só pros ganchos de teste fotografarem cada humor.
+    var humorForcado: Humor? { didSet { avaliarHumor() } }
+    func recadoDeTeste(_ r: Recado?) { recado = r }
+
     func avaliarHumor() {
+        if let f = humorForcado { if humor != f { humor = f; fala = sortearFrase(f) }; return }
         let e = Estado.shared
         var h: Humor = .atento
         if let x = expulsoAte, x > Date() { h = .emburrado }
@@ -328,7 +333,7 @@ final class Companheiro: ObservableObject {
         guard velhas == 0, let novo = Companheiro.todosAcessorios.first(where: { !acessorios.contains($0) }) else { return }
         acessorios.append(novo)
         d.set(acessorios, forKey: "mascote.acessorios")
-        mostrar(Recado(tema: "acessorio", texto: "Semana limpa. Ganhei \(novo == "óculos escuros" ? "óculos escuros" : "uma \(novo)"). Chique demais.", urgencia: 1), forcar: false)
+        mostrar(Recado(tema: "acessorio", texto: "Semana limpa. Ganhei \(novo == "tapa-olho" ? "tapa-olho" : "uma \(novo)"). Chique demais.", urgencia: 1), forcar: false)
     }
 
     // MARK: o Mac
