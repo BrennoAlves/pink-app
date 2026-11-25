@@ -73,7 +73,6 @@ final class Gravador: NSObject, ObservableObject {
         let db = r.averagePower(forChannel: 0) // -160...0
         let n = max(0, min(1, (db + 50) / 50))
         nivel = nivel * 0.6 + n * 0.4
-        Estado.shared.nivel = nivel
     }
 
     /// Para e devolve o arquivo final (pedaços juntados com ffmpeg quando é reunião).

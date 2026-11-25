@@ -13,6 +13,7 @@ let package = Package(
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("ServiceManagement"),
             ]
-        )
+        ),
+        .testTarget(name: "PinkTests", dependencies: ["Pink"], path: "Tests/PinkTests"),
     ]
 )

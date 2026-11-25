@@ -20,18 +20,37 @@ Especificação em `~/memoria/_fora-do-cofre/pink-app/ESPEC.md`.
 
 ## Regras
 
-- Nada grava no cérebro sem o botão "gravar selecionados". A IA roda com o MCP do cérebro só de leitura
+- Nada grava no cérebro sem o botão "gravar selecionados" (ou o botão de um item). A IA roda com o MCP do cérebro só de leitura
   (`--allowedTools` com abertas, buscar, ler_nota, quem, ligadas e as de escrita em `--disallowedTools`).
 - Nada é enviado pra ninguém, rascunho de cobrança só copia.
 - Resolver pendência pede segundo clique.
 
-## Ganchos por URL (testes e automação)
+## Módulos
 
-- `pink://abrir?modo=anotar&texto=...&enviar=1&fixo=1`
-- `pink://voz-arquivo?caminho=/caminho/audio.m4a`
-- `pink://reuniao-arquivo?caminho=/caminho/audio.m4a&notas=...`
-- `pink://acao?nome=rascunho&id=<id da pendência>`
-- `pink://ilha?expandir=1`
-- `pink://foto?janela=painel|ilha&saida=/tmp/x.png`
+- `Cerebro` é o único caminho de escrita no cofre (fatos, pendências, status e atas) e devolve `ResultadoGravacao`,
+  sem vazar os códigos de saída do `cerebro.py`. O processo entra pela costura `ExecutorCerebro`.
+- `Revisao` é a tela de revisão de um modo de captura. Cada modo (Anotar, Nota de voz, Colar, Reunião) tem a sua.
+- `Resposta` é dono do formato das citações pedido à IA (`[[Nome]]` e a linha FONTES) e da leitura dele.
+- `ConsultaIA` é a costura da IA: `ClaudeCLI` em produção, replay de stream-json nos testes, os dois pelo `LeitorStream`.
+- `PainelModelo` é o dono das operações: cancela a anterior e só a mais recente mexe na tela e na ilha.
+- `Estado` só publica a fase; ilha, menu e mascote observam.
 
-`fixo=1` segura a barra aberta mesmo sem foco, esc solta.
+## Testes
+
+```bash
+swift test
+```
+
+## Links pink://
+
+Qualquer página pode abrir um link `pink://`, então por padrão só valem `pink://abrir?modo=anotar` e `pink://pendencias`,
+que só abrem a barra. Os ganchos de teste ficam desligados e nenhum grava no cérebro:
+
+```bash
+defaults write br.com.f2r.pink ganchosDeTeste -bool true   # liga
+defaults delete br.com.f2r.pink ganchosDeTeste             # desliga
+```
+
+Com eles ligados: `abrir` aceita `texto`, `enviar=1` e `fixo=1`; `voz-arquivo` e `reuniao-arquivo` (só áudio dentro de
+`_fora-do-cofre/audios`); `rascunho?id=`; `ilha?expandir=1`; `tecla?codigo=48`; `foto?janela=painel|ilha&saida=nome.png`
+e `diagnostico`. Os dois últimos escrevem só em `$TMPDIR/pink-teste`.

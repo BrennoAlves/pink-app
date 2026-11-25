@@ -5,19 +5,69 @@ enum Modo: Int, CaseIterable, Identifiable {
     case perguntar, anotar, voz, reuniao, colar, ficha, drive, pendencias
     var id: Int { rawValue }
 
+    /// Atalho ⌘n do modo.
+    var numero: Int { rawValue + 1 }
+
+    /// Modos que terminam numa revisão antes de gravar.
+    var capturaItens: Bool { [.anotar, .voz, .reuniao, .colar].contains(self) }
+
     var nome: String {
-        ["Perguntar", "Anotar", "Nota de voz", "Gravar reunião", "Colar conversa", "Ficha", "Drive", "Pendências"][rawValue]
+        switch self {
+        case .perguntar: return "Perguntar"
+        case .anotar: return "Anotar"
+        case .voz: return "Nota de voz"
+        case .reuniao: return "Gravar reunião"
+        case .colar: return "Colar conversa"
+        case .ficha: return "Ficha"
+        case .drive: return "Drive"
+        case .pendencias: return "Pendências"
+        }
     }
-    var letra: String { ["P", "A", "V", "R", "C", "F", "D", "N"][rawValue] }
+
+    var letra: String {
+        switch self {
+        case .perguntar: return "P"
+        case .anotar: return "A"
+        case .voz: return "V"
+        case .reuniao: return "R"
+        case .colar: return "C"
+        case .ficha: return "F"
+        case .drive: return "D"
+        case .pendencias: return "N"
+        }
+    }
+
     var sub: String {
-        ["pergunta livre ao cérebro", "texto vira fatos e pendências", "fala que eu anoto (⌥⇧V segura)",
-         "grava, transcreve e monta a ata", "WhatsApp ou e-mail vira itens", "antes de uma reunião com alguém",
-         "acha arquivo no Drive", "o que está aberto e o que cobrar"][rawValue]
+        switch self {
+        case .perguntar: return "pergunta livre ao cérebro"
+        case .anotar: return "texto vira fatos e pendências"
+        case .voz: return "fala que eu anoto (\(Prefs.shared.atalhoVoz.texto) segura)"
+        case .reuniao: return "grava, transcreve e monta a ata"
+        case .colar: return "WhatsApp ou e-mail vira itens"
+        case .ficha: return "antes de uma reunião com alguém"
+        case .drive: return "acha arquivo no Drive"
+        case .pendencias: return "o que está aberto e o que cobrar"
+        }
     }
+
     var dica: String {
-        ["Pergunta pro cérebro...", "O que aconteceu? Eu separo fato de pendência...", "↩ começa e para de gravar",
-         "Título da reunião (opcional), ↩ grava", "Cole a conversa embaixo, ⌘↩ envia", "Reunião com quem?",
-         "Procurar no Drive...", "Filtrar, ou \"hoje\""][rawValue]
+        switch self {
+        case .perguntar: return "Pergunta pro cérebro..."
+        case .anotar: return "O que aconteceu? Eu separo fato de pendência..."
+        case .voz: return "↩ começa e para de gravar"
+        case .reuniao: return "Título da reunião (opcional), ↩ grava"
+        case .colar: return "Cole a conversa embaixo, ⌘↩ envia"
+        case .ficha: return "Reunião com quem?"
+        case .drive: return "Procurar no Drive..."
+        case .pendencias: return "Filtrar, ou \"hoje\""
+        }
+    }
+
+    /// Acha o modo pelo nome ou começo do nome ("anotar", "gravar reu").
+    static func pelo(nome: String) -> Modo? {
+        let n = nome.lowercased()
+        guard !n.isEmpty else { return nil }
+        return allCases.first { $0.nome.lowercased().hasPrefix(n) || "\($0)" == n }
     }
 }
 
@@ -67,9 +117,8 @@ struct FichaIA: Codable {
 struct ItemRev: Identifiable {
     enum Tipo: String { case fato, pendencia }
     enum Situacao: Equatable {
-        case rascunho, gravando, gravado(String), erro(String)
-        case naoExiste(String)   // saída 2 do fato
-        case parecida(String)    // saída 3 da pendência
+        case rascunho, gravando
+        case feito(ResultadoGravacao)
     }
 
     let id = UUID()
@@ -93,7 +142,7 @@ struct ItemRev: Identifiable {
         cobrar = i.cobrar ?? ""
     }
 
-    var gravado: Bool { if case .gravado = situacao { return true }; return false }
+    var gravado: Bool { if case .feito(let r) = situacao { return r.ok }; return false }
 
     mutating func trocarTipo() {
         if tipo == .fato {
@@ -126,8 +175,7 @@ enum Prompts {
         \(q)
 
         Procure no cérebro e responda em até 6 frases curtas, em texto corrido, direto ao ponto.
-        Marque com [[Nome]] só as pessoas, unidades e notas quando o nome aparece na frase. Não cite fonte no meio do texto.
-        Na última linha, sozinha, escreva FONTES e as notas que você usou, tipo FONTES [[Reuniões fixas]] [[Grupos de WhatsApp]]. Essa linha o Brenno não vê, vira botão.
+        \(Resposta.pedidoFontes)
         """
     }
 

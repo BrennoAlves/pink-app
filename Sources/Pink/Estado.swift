@@ -1,5 +1,4 @@
-import AppKit
-import SwiftUI
+import Foundation
 
 enum Fase: String {
     case parado, buscando, pensando, transcrevendo, gravando, ata, sucesso, erro
@@ -20,7 +19,8 @@ enum Fase: String {
     }
 }
 
-/// Estado compartilhado entre barra, ilha e mascote.
+/// O que o Pink está fazendo agora, pra ilha, mascote, rodapé e menu observarem.
+/// Só publica: não chama janela nenhuma. Quem muda a fase é o dono da operação (PainelModelo).
 @MainActor
 final class Estado: ObservableObject {
     static let shared = Estado()
@@ -28,19 +28,20 @@ final class Estado: ObservableObject {
     @Published private(set) var fase: Fase = .parado
     @Published private(set) var status: String = ""
     @Published var fala: String = "Manda."
-    @Published var inicio: Date?
+    @Published private(set) var inicio: Date?
     @Published var progresso: Double?
-    @Published var nivel: Float?
-    @Published var resultadoCurto: String = ""
-    @Published var visivelIlha = false
-    @Published var tremer = 0
-    @Published var pendenciasAbertas: Int?
-    @Published var cobrarHoje: [Pendencia] = []
-    @Published var modoAtual: Modo = .perguntar
+    @Published private(set) var resultadoCurto: String = ""
+    @Published private(set) var tremer = 0
+    @Published private(set) var pendenciasAbertas: Int?
+    @Published private(set) var cobrarHoje: [Pendencia] = []
+
+    /// Quanto sucesso e erro ficam na tela antes de voltar a parado.
+    var duracaoDesfecho: TimeInterval = 3
 
     private var ultimaFrase: [Fase: String] = [:]
     private var rotacao: Timer?
-    private var esconder: Timer?
+    /// Cada entrar() ganha uma geração; o timer de "voltar a parado" só age se ninguém entrou depois.
+    private var geracao = 0
 
     func sortear(_ f: Fase) -> String {
         let opcoes = f.frases.filter { $0 != ultimaFrase[f] }
@@ -49,35 +50,32 @@ final class Estado: ObservableObject {
         return s
     }
 
-    /// Muda a fase. Fases ativas mostram a ilha; sucesso e erro somem 3 s depois.
-    func entrar(_ f: Fase, resultado: String? = nil) {
+    /// Muda a fase. Sucesso e erro voltam sozinhos a parado depois de `duracaoDesfecho`.
+    /// `frase` troca a frase sorteada (ex. "Pronto pra revisar." quando nada foi gravado ainda).
+    func entrar(_ f: Fase, resultado: String? = nil, frase: String? = nil) {
         let mudou = f != fase
         let vinhaAtivo = fase.ativo
         fase = f
-        if mudou || status.isEmpty { status = sortear(f) }
+        geracao += 1
+        let minha = geracao
+        if let frase { status = frase } else if mudou || status.isEmpty { status = sortear(f) }
         if let resultado { resultadoCurto = resultado }
-        esconder?.invalidate()
         rotacao?.invalidate()
         switch f {
         case .parado:
-            visivelIlha = false
-            inicio = nil; progresso = nil; nivel = nil
+            inicio = nil; progresso = nil
         case .sucesso, .erro:
             fala = status
-            progresso = nil; nivel = nil
+            progresso = nil
             if f == .erro { tremer += 1 }
-            visivelIlha = Prefs.shared.mostrarIlha
-            esconder = Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { [weak self] _ in
-                Task { @MainActor in
-                    guard let self, !Ilha.shared.expandida else { return }
-                    self.entrar(.parado)
-                }
+            DispatchQueue.main.asyncAfter(deadline: .now() + duracaoDesfecho) { [weak self] in
+                guard let self, self.geracao == minha else { return }
+                self.entrar(.parado)
             }
         default:
             // o cronômetro conta a operação inteira; gravar sempre começa do zero
             if (mudou && !vinhaAtivo) || (f == .gravando && mudou) || inicio == nil { inicio = Date() }
             fala = status
-            visivelIlha = Prefs.shared.mostrarIlha
             rotacao = Timer.scheduledTimer(withTimeInterval: 3.2, repeats: true) { [weak self] _ in
                 Task { @MainActor in
                     guard let self, self.fase.ativo else { return }
@@ -90,18 +88,15 @@ final class Estado: ObservableObject {
 
     func falar(_ s: String) { fala = s }
 
-    func erro(_ mensagem: String) {
-        entrar(.erro, resultado: mensagem)
-    }
+    func erro(_ mensagem: String) { entrar(.erro, resultado: mensagem) }
 
-    func atualizarPendencias() {
+    func atualizarPendencias(_ cerebro: Cerebro = .real) {
         Task {
-            async let todas = Cerebro.abertas()
-            async let hoje = Cerebro.abertas(hoje: true)
+            async let todas = cerebro.abertas()
+            async let hoje = cerebro.abertas(hoje: true)
             let (t, h) = await (todas, hoje)
-            self.pendenciasAbertas = t.erro == nil ? t.total : nil
-            self.cobrarHoje = h.lista
-            MenuBarra.shared.redesenhar()
+            pendenciasAbertas = t.erro == nil ? t.total : nil
+            cobrarHoje = h.lista
         }
     }
 }

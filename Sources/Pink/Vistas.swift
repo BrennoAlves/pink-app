@@ -7,28 +7,28 @@ struct VistaPerguntar: View {
     @ObservedObject var m = PainelModelo.shared
     @Environment(\.colorScheme) var esquema
     var body: some View {
-        if m.resposta.isEmpty && !m.rodando {
+        if m.resposta.texto.isEmpty && !m.rodando {
             Text("Pergunta qualquer coisa. Eu procuro no cérebro e respondo curto, com as notas.")
                 .font(.system(size: 13)).foregroundStyle(.secondary)
         } else {
             VStack(alignment: .leading, spacing: 10) {
-                Text(textoBonito(m.resposta.isEmpty ? "..." : m.resposta))
+                Text(textoBonito(m.resposta.texto.isEmpty ? "..." : m.resposta.texto))
                     .font(.system(size: 14))
                     .foregroundStyle(Tema.tinta(esquema))
                     .lineSpacing(3)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if !m.notas.isEmpty { BotoesNotas(notas: m.notas) }
+                if !m.resposta.notas.isEmpty { BotoesNotas(notas: m.resposta.notas) }
             }
             .padding(.horizontal, 6)
         }
     }
 }
 
-/// [[Nome|apelido]] vira só o nome, em rosa.
+/// [[Nome|apelido]] vira só o nome, em rosa. Recebe texto já lido pela Resposta.
 func textoBonito(_ s: String) -> AttributedString {
     var saida = AttributedString()
-    var resto = Substring(limparResposta(s).texto)
+    var resto = Substring(s)
     while let a = resto.range(of: "[["), let b = resto[a.upperBound...].range(of: "]]") {
         saida += markdownLeve(String(resto[..<a.lowerBound]))
         let dentro = String(resto[a.upperBound..<b.lowerBound])
@@ -51,7 +51,7 @@ struct BotoesNotas: View {
     var body: some View {
         FluxoHorizontal(espaco: 6) {
             ForEach(notas, id: \.self) { n in
-                Button { Cerebro.abrirNota(n) } label: {
+                Button { PainelModelo.shared.abrirNota(n) } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "doc.text").font(.system(size: 10))
                         Text(n).font(.system(size: 11.5, weight: .medium))
@@ -93,41 +93,69 @@ struct FluxoHorizontal: Layout {
 
 // MARK: Revisão (2, 3, 4, 5)
 
+/// A revisão de um modo. Cada modo de captura mostra só a sua.
 struct VistaRevisao: View {
+    var modo: Modo
     var vazio: String
     @ObservedObject var m = PainelModelo.shared
     var body: some View {
-        if m.rodando && !m.temRevisao {
+        if let r = m.revisao(modo) {
+            CartaoRevisao(r: r, modo: modo)
+        } else if m.rodando && m.modo == modo {
             Text("Separando fato de pendência...").font(.system(size: 13)).foregroundStyle(.secondary)
-        } else if !m.temRevisao {
+        } else if !vazio.isEmpty {
             Text(vazio).font(.system(size: 13)).foregroundStyle(.secondary)
-        } else if m.itens.isEmpty && m.ata == nil {
+        }
+    }
+}
+
+struct CartaoRevisao: View {
+    @ObservedObject var r: Revisao
+    var modo: Modo
+    @ObservedObject var m = PainelModelo.shared
+    var body: some View {
+        if r.vazia {
             Text("Não achei nada pra guardar.").font(.system(size: 13)).foregroundStyle(.secondary)
         } else {
             VStack(alignment: .leading, spacing: 8) {
-                if !m.itens.isEmpty {
-                    HStack {
-                        Titulo(t: "Revisão · nada gravado ainda")
-                        Spacer()
-                    }
-                }
-                ForEach($m.itens) { $item in CartaoItem(item: $item) }
+                if r.ata != nil { CamposAta(r: r) }
+                if !r.itens.isEmpty { Titulo(t: "Revisão · nada gravado ainda") }
+                ForEach($r.itens) { $item in CartaoItem(item: $item, r: r) }
                 HStack(spacing: 8) {
-                    BotaoPink(titulo: "Gravar selecionados (\(qtd))", primario: true) { m.gravarSelecionados() }
-                        .disabled(qtd == 0 || m.rodando)
-                        .opacity(qtd == 0 ? 0.5 : 1)
-                    BotaoPink(titulo: "Descartar") { m.descartarRevisao() }
+                    BotaoPink(titulo: "Gravar selecionados (\(r.paraGravar))", primario: true) { m.gravarSelecionados(r) }
+                        .disabled(r.paraGravar == 0 || r.gravando)
+                        .opacity(r.paraGravar == 0 ? 0.5 : 1)
+                    BotaoPink(titulo: "Descartar") { m.descartar(modo) }
                     Spacer()
                 }
                 .padding(.top, 2)
             }
         }
     }
-    var qtd: Int { m.itens.filter { $0.selecionado && !$0.gravado }.count + (m.ata != nil && m.ataGravada == nil ? 1 : 0) }
+}
+
+struct CamposAta: View {
+    @ObservedObject var r: Revisao
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Titulo(t: r.ata?.gravada == nil ? "Ata · nada gravado ainda" : "Ata gravada")
+            Campo(rotulo: "título", texto: campo(\.titulo))
+            Campo(rotulo: "pessoas", texto: campo(\.participantes))
+            Campo(rotulo: "resumo", texto: campo(\.resumo), linhas: true)
+            Campo(rotulo: "decisões", texto: campo(\.decisoes), linhas: true)
+            if let u = r.ata?.gravada {
+                Button("Abrir a ata") { NSWorkspace.shared.open(u) }.buttonStyle(.link).font(.system(size: 12))
+            }
+        }
+    }
+    func campo(_ k: WritableKeyPath<AtaRascunho, String>) -> Binding<String> {
+        Binding(get: { r.ata?[keyPath: k] ?? "" }, set: { r.ata?[keyPath: k] = $0 })
+    }
 }
 
 struct CartaoItem: View {
     @Binding var item: ItemRev
+    var r: Revisao
     @ObservedObject var m = PainelModelo.shared
     @Environment(\.colorScheme) var esquema
 
@@ -174,29 +202,29 @@ struct CartaoItem: View {
         switch item.situacao {
         case .rascunho: EmptyView()
         case .gravando: ProgressView().controlSize(.mini)
-        case .gravado: Label("gravado", systemImage: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(.green)
-        case .erro: Text("erro").font(.system(size: 11, weight: .semibold)).foregroundStyle(Tema.rosa)
-        case .naoExiste: Text("nota não existe").font(.system(size: 11, weight: .semibold)).foregroundStyle(Tema.rosa)
-        case .parecida: Text("já existe parecida").font(.system(size: 11, weight: .semibold)).foregroundStyle(Tema.rosa)
+        case .feito(.gravado): Label("gravado", systemImage: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(.green)
+        case .feito(.erro): Text("erro").font(.system(size: 11, weight: .semibold)).foregroundStyle(Tema.rosa)
+        case .feito(.notaNaoExiste): Text("nota não existe").font(.system(size: 11, weight: .semibold)).foregroundStyle(Tema.rosa)
+        case .feito(.parecida): Text("já existe parecida").font(.system(size: 11, weight: .semibold)).foregroundStyle(Tema.rosa)
         }
     }
 
     @ViewBuilder var acoesSituacao: some View {
         switch item.situacao {
-        case .erro(let e):
+        case .feito(.erro(let e)):
             Text(e).font(.system(size: 11)).foregroundStyle(.secondary).textSelection(.enabled)
-        case .naoExiste(let candidatos):
+        case .feito(.notaNaoExiste(let candidatos)):
             VStack(alignment: .leading, spacing: 6) {
                 Text(candidatos).font(.system(size: 11)).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(6)
                 HStack {
-                    BotaoPink(titulo: "É pessoa nova, criar") { m.gravarUm(item.id, criar: "pessoa") }
+                    BotaoPink(titulo: "É pessoa nova, criar") { m.gravarUm(r, item.id, criar: "pessoa") }
                     Text("ou corrija o nome da nota e grave de novo").font(.system(size: 11)).foregroundStyle(.secondary)
                 }
             }
-        case .parecida(let s):
+        case .feito(.parecida(let t)):
             VStack(alignment: .leading, spacing: 6) {
-                Text(s).font(.system(size: 11)).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(6)
-                BotaoPink(titulo: "Gravar como nova") { m.gravarUm(item.id, nova: true) }
+                Text(t).font(.system(size: 11)).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(6)
+                BotaoPink(titulo: "Gravar como nova") { m.gravarUm(r, item.id, nova: true) }
             }
         default: EmptyView()
         }
@@ -261,12 +289,12 @@ struct VistaVoz: View {
                         .font(.system(size: 12)).foregroundStyle(.secondary)
                 }
             }
-            if estado.fase == .transcrevendo { Text("Transcrevendo...").font(.system(size: 12)).foregroundStyle(.secondary) }
-            if m.temRevisao || (m.rodando && !m.transcricao.isEmpty) { VistaRevisao(vazio: "") }
-            if !m.transcricao.isEmpty {
+            if estado.fase == .transcrevendo && m.modo == .voz { Text("Transcrevendo...").font(.system(size: 12)).foregroundStyle(.secondary) }
+            if m.revisao(.voz) != nil || (m.rodando && !(m.transcricoes[.voz] ?? "").isEmpty) { VistaRevisao(modo: .voz, vazio: "") }
+            if let t = m.transcricoes[.voz], !t.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Titulo(t: "Transcrição")
-                    Text(m.transcricao).font(.system(size: 12.5)).foregroundStyle(.secondary).textSelection(.enabled)
+                    Text(t).font(.system(size: 12.5)).foregroundStyle(.secondary).textSelection(.enabled)
                         .padding(.horizontal, 8)
                 }
             }
@@ -336,12 +364,12 @@ struct VistaReuniao: View {
                     Circle().fill(.red).frame(width: 8, height: 8).modifier(Pulsar())
                     Cronometro(inicio: g.inicio)
                     Medidor(nivel: g.nivel).frame(width: 160, height: 18)
-                } else if !m.temRevisao {
+                } else if m.revisao(.reuniao) == nil {
                     Text("Grava em pedaços de 5 min. No fim eu transcrevo e monto a ata.").font(.system(size: 12)).foregroundStyle(.secondary)
                 }
                 Spacer()
             }
-            if !m.temRevisao {
+            if m.revisao(.reuniao) == nil {
                 VStack(alignment: .leading, spacing: 4) {
                     Titulo(t: "Minhas anotações")
                     TextEditor(text: $m.anotacoesReuniao)
@@ -352,22 +380,10 @@ struct VistaReuniao: View {
                         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Tema.sutil(esquema)))
                 }
             }
-            if m.rodando && !g.gravando && !m.temRevisao {
+            if m.rodando && m.modo == .reuniao && !g.gravando && m.revisao(.reuniao) == nil {
                 Text(Estado.shared.status).font(.system(size: 12)).foregroundStyle(.secondary)
             }
-            if m.temRevisao, m.ata != nil {
-                VStack(alignment: .leading, spacing: 6) {
-                    Titulo(t: "Ata · nada gravado ainda")
-                    Campo(rotulo: "título", texto: $m.ataTitulo)
-                    Campo(rotulo: "pessoas", texto: $m.ataParticipantes)
-                    Campo(rotulo: "resumo", texto: $m.ataResumo, linhas: true)
-                    Campo(rotulo: "decisões", texto: $m.ataDecisoes, linhas: true)
-                    if let u = m.ataGravada {
-                        Button("Ata gravada, abrir") { NSWorkspace.shared.open(u) }.buttonStyle(.link).font(.system(size: 12))
-                    }
-                }
-                VistaRevisao(vazio: "")
-            }
+            VistaRevisao(modo: .reuniao, vazio: "")
         }
     }
 }
@@ -388,7 +404,7 @@ struct VistaColar: View {
     @Environment(\.colorScheme) var esquema
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if !m.temRevisao {
+            if m.revisao(.colar) == nil {
                 TextEditor(text: $m.colado)
                     .font(.system(size: 12.5))
                     .scrollContentBackground(.hidden)
@@ -406,7 +422,7 @@ struct VistaColar: View {
                     Spacer()
                 }
             }
-            VistaRevisao(vazio: "")
+            VistaRevisao(modo: .colar, vazio: "")
         }
     }
 }
@@ -419,22 +435,21 @@ struct VistaFicha: View {
     var body: some View {
         if let f = m.ficha {
             VStack(alignment: .leading, spacing: 10) {
-                if let n = f.nome, !n.isEmpty {
+                if !f.nome.isEmpty {
                     HStack(spacing: 10) {
-                        Text(n).font(.system(size: 16, weight: .semibold))
-                        Button { Cerebro.abrirNota(n) } label: {
+                        Text(f.nome).font(.system(size: 16, weight: .semibold))
+                        Button { m.abrirNota(f.nome) } label: {
                             Label("abrir nota", systemImage: "doc.text").font(.system(size: 11.5, weight: .medium)).foregroundStyle(Tema.rosa)
                         }
                         .buttonStyle(.plain)
                         Spacer()
                     }
                 }
-                Bloco(titulo: "Quem é", linhas: [f.quem ?? ""])
-                Bloco(titulo: "O que está aberto", linhas: f.aberto ?? [])
-                Bloco(titulo: "O que mudou na semana", linhas: f.mudou ?? [])
-                Bloco(titulo: "Pauta", linhas: f.pauta ?? [], numerada: true)
-                let citadas = notasCitadas(([f.quem ?? ""] + (f.aberto ?? []) + (f.mudou ?? []) + (f.pauta ?? [])).joined(separator: " "))
-                if !citadas.isEmpty { BotoesNotas(notas: citadas) }
+                Bloco(titulo: "Quem é", linhas: [f.quem])
+                Bloco(titulo: "O que está aberto", linhas: f.aberto)
+                Bloco(titulo: "O que mudou na semana", linhas: f.mudou)
+                Bloco(titulo: "Pauta", linhas: f.pauta, numerada: true)
+                if !f.notas.isEmpty { BotoesNotas(notas: f.notas) }
             }
         } else {
             Text(m.rodando ? "Montando a ficha..." : "Ex. \"reunião com o Gustavo\". Eu trago quem é, o que está aberto, o que mudou e uma pauta.")
@@ -508,7 +523,7 @@ struct VistaPendencias: View {
         let lista = m.pendenciasFiltradas
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Titulo(t: m.rodando && lista.isEmpty ? "Carregando..." : "\(lista.count) pendências")
+                Titulo(t: m.carregandoPendencias && lista.isEmpty ? "Carregando..." : "\(lista.count) pendências")
                 Spacer()
                 Button("hoje") { m.texto = "hoje"; m.carregarPendencias() }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(Tema.rosa)
                 Button("todas") { m.texto = ""; m.carregarPendencias() }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(.secondary)
@@ -544,7 +559,7 @@ struct LinhaPendencia: View {
                     .disabled(m.cobradas.contains(p.id))
                 BotaoPink(titulo: "rascunho de cobrança") { m.rascunho(p) }
                 BotaoPink(titulo: m.confirmando == p.id ? "confirmar, resolvida?" : "resolvida", primario: m.confirmando == p.id) { m.resolvida(p) }
-                Button { Cerebro.abrirNota(p.id) } label: { Image(systemName: "arrow.up.right.square") }
+                Button { m.abrirNota(p.id) } label: { Image(systemName: "arrow.up.right.square") }
                     .buttonStyle(.plain).foregroundStyle(.secondary).help("Abrir a nota")
             }
             .opacity(hover || m.confirmando == p.id || m.rascunhos[p.id] != nil ? 1 : 0.55)

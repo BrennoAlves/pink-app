@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import ServiceManagement
 import SwiftUI
 
@@ -8,6 +9,7 @@ import SwiftUI
 final class MenuBarra: NSObject, NSMenuDelegate {
     static let shared = MenuBarra()
     private var item: NSStatusItem!
+    private var sacola = Set<AnyCancellable>()
 
     func montar() {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -17,12 +19,15 @@ final class MenuBarra: NSObject, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu
-        redesenhar()
+        // o número ao lado do Pink segue o Estado
+        Estado.shared.$pendenciasAbertas
+            .sink { [weak self] n in self?.redesenhar(n) }
+            .store(in: &sacola)
     }
 
-    func redesenhar() {
+    private func redesenhar(_ abertas: Int?) {
         guard let b = item?.button else { return }
-        if let n = Estado.shared.pendenciasAbertas {
+        if let n = abertas {
             b.attributedTitle = NSAttributedString(string: " \(n)", attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)])
         } else {
             b.title = ""

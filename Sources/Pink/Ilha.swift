@@ -35,7 +35,11 @@ final class Ilha: ObservableObject {
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in
             Task { @MainActor in Ilha.shared.posicionar() }
         }
-        Estado.shared.$visivelIlha
+        // a ilha aparece enquanto o Pink faz algo, no desfecho (que o Estado tira sozinho depois de 3 s)
+        // e enquanto o Brenno deixar ela aberta
+        Estado.shared.$fase
+            .combineLatest($expandida, Prefs.shared.$mostrarIlha)
+            .map { fase, expandida, mostrar in mostrar && (fase != .parado || expandida) }
             .removeDuplicates()
             .sink { [weak self] v in self?.mudar(v) }
             .store(in: &sacola)
@@ -74,16 +78,12 @@ final class Ilha: ObservableObject {
 
     func clicar() {
         withAnimation(.spring(response: 0.4, dampingFraction: 0.72)) { expandida.toggle() }
-        if !expandida && !Estado.shared.fase.ativo {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                if !Ilha.shared.expandida && !Estado.shared.fase.ativo { Estado.shared.entrar(.parado) }
-            }
-        }
     }
 }
 
 struct IlhaVista: View {
     @ObservedObject var estado = Estado.shared
+    @ObservedObject var gravador = Gravador.shared
     @ObservedObject var ilha = Ilha.shared
 
     var topo: CGFloat { ilha.topoNotch }
@@ -145,7 +145,7 @@ struct IlhaVista: View {
         case .gravando:
             HStack(spacing: 7) {
                 Circle().fill(Color.red).frame(width: 7, height: 7).modifier(Pulsar())
-                Medidor(nivel: estado.nivel ?? 0, cor: .white).frame(width: 46, height: 14)
+                Medidor(nivel: gravador.nivel, cor: .white).frame(width: 46, height: 14)
                 Cronometro(inicio: estado.inicio).foregroundStyle(.white)
             }
         case .sucesso:

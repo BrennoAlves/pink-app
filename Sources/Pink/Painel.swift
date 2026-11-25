@@ -5,7 +5,7 @@ final class PainelJanela: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 
-    /// Toda tecla da janela passa aqui antes do campo de texto: tab, esc, setas e ⌘1 a ⌘8 são do Pink.
+    /// Toda tecla da janela passa aqui antes do campo de texto: tab, esc, setas e ⌘ com o número do modo são do Pink.
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, MainActor.assumeIsolated({ Painel.shared.tecla(event) }) { return }
         super.sendEvent(event)
@@ -83,7 +83,7 @@ final class Painel: NSObject, NSWindowDelegate {
         fixo = false
         janela?.orderOut(nil)
         let m = PainelModelo.shared
-        if !m.rodando && !m.temRevisao && m.modo != .reuniao { m.voltarInicio() }
+        m.aoEsconderPainel()
     }
 
     func windowDidResignKey(_ notification: Notification) {
@@ -129,8 +129,8 @@ final class Painel: NSObject, NSWindowDelegate {
             if m.inicio && vazio { m.enviar(); return true }
             return false
         default:
-            if cmd, let c = e.charactersIgnoringModifiers, let n = Int(c), (1...8).contains(n) {
-                m.escolher(Modo(rawValue: n - 1)!)
+            if cmd, let c = e.charactersIgnoringModifiers, let n = Int(c), let modo = Modo.allCases.first(where: { $0.numero == n }) {
+                m.escolher(modo)
                 return true
             }
             if cmd, e.charactersIgnoringModifiers == "," { AppDelegate.shared?.abrirPreferencias(); return true }
@@ -244,7 +244,7 @@ struct PainelRaiz: View {
                 }
                 switch m.modo {
                 case .perguntar: VistaPerguntar()
-                case .anotar: VistaRevisao(vazio: "Escreve e aperta ↩. Eu separo fato de pendência e você revisa antes de gravar.")
+                case .anotar: VistaRevisao(modo: .anotar, vazio: "Escreve e aperta ↩. Eu separo fato de pendência e você revisa antes de gravar.")
                 case .voz: VistaVoz()
                 case .reuniao: VistaReuniao()
                 case .colar: VistaColar()
@@ -269,7 +269,7 @@ struct PainelRaiz: View {
             Group {
                 Text("tab modo")
                 Text(m.modo == .colar ? "⌘↩ envia" : "↩ envia")
-                Text("⌘1 a ⌘8")
+                Text("⌘1 a ⌘\(Modo.allCases.count)")
                 Text(m.inicio && m.texto.isEmpty ? "esc fecha" : "esc volta")
             }
             .font(.system(size: 11))

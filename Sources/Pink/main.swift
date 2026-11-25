@@ -15,6 +15,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Ilha.shared.montar()
         Mascote.shared.atualizar()
 
+        PainelModelo.shared.aoPedirPainel = { Painel.shared.mostrar() }
+
         let a = AtalhosGlobais.shared
         a.aoBarra = { Painel.shared.alternar() }
         a.aoVozApertar = { PainelModelo.shared.vozApertou() }
@@ -49,55 +51,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         prefs?.makeKeyAndOrderFront(nil)
     }
 
-    // pink://abrir?modo=anotar&texto=...&enviar=1
-    // pink://voz-arquivo?caminho=/.../audio.m4a
-    // pink://foto?janela=painel|ilha|mascote&saida=/tmp/x.png
+    // Links pink://. Qualquer página ou app pode abrir um, então:
+    // - sempre valem só os que não leem nem gravam nada: abrir um modo e abrir as pendências;
+    // - os ganchos de teste só funcionam com `defaults write br.com.f2r.pink ganchosDeTeste -bool true`;
+    // - nenhum grava no cérebro, e os que escrevem arquivo escrevem só em <tmp>/pink-teste.
     func application(_ application: NSApplication, open urls: [URL]) {
         for u in urls { tratar(u) }
     }
 
+    static var ganchosDeTeste: Bool { UserDefaults.standard.bool(forKey: "ganchosDeTeste") }
+
     private func tratar(_ u: URL) {
         guard u.scheme == "pink" else { return }
-        let q = Dictionary(uniqueKeysWithValues: (URLComponents(url: u, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        let q = Dictionary((URLComponents(url: u, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") },
+                           uniquingKeysWith: { a, _ in a })
         let m = PainelModelo.shared
         switch u.host {
         case "abrir":
-            let pedido = (q["modo"] ?? "").lowercased()
-            let modo = pedido.isEmpty ? nil : Modo.allCases.first { $0.nome.lowercased().hasPrefix(pedido) || "\($0)" == pedido }
+            let modo = Modo.pelo(nome: q["modo"] ?? "")
             Painel.shared.mostrar(modo)
+            guard AppDelegate.ganchosDeTeste else { return }
             Painel.shared.fixo = q["fixo"] == "1"
             if let t = q["texto"] { if modo == .colar { m.colado = t } else { m.texto = t } }
             if q["enviar"] == "1" { m.enviar() }
-        case "voz-arquivo":
-            if let c = q["caminho"] { Painel.shared.mostrar(.voz); m.processarVoz(URL(fileURLWithPath: c)) }
-        case "reuniao-arquivo":
-            if let c = q["caminho"] {
+        case "pendencias":
+            MenuBarra.shared.abrirPendencias()
+        default:
+            guard AppDelegate.ganchosDeTeste else { Painel.shared.mostrar(); return }
+            ganchoDeTeste(u.host ?? "", q)
+        }
+    }
+
+    private func ganchoDeTeste(_ nome: String, _ q: [String: String]) {
+        let m = PainelModelo.shared
+        switch nome {
+        case "voz-arquivo", "reuniao-arquivo":
+            // só áudio que já está na pasta de áudios (a transcrição grava o .txt do lado)
+            guard let c = q["caminho"], let url = AppDelegate.dentroDosAudios(c) else { return }
+            if nome == "voz-arquivo" {
+                Painel.shared.mostrar(.voz)
+                m.processarVoz(url)
+            } else {
                 Painel.shared.mostrar(.reuniao)
                 if let t = q["notas"] { m.anotacoesReuniao = t }
-                m.encerrarReuniao(arquivo: URL(fileURLWithPath: c))
+                m.encerrarReuniao(arquivo: url)
             }
-        case "acao":
-            // ganchos de teste: rascunho de cobrança e cobrei pra um id
-            let id = q["id"] ?? ""
-            let p = m.pendencias.first { $0.id == id } ?? Pendencia(id: id, status: "aberta", titulo: q["titulo"] ?? id)
+        case "rascunho":
+            // rascunho de cobrança de uma pendência que está na lista (só lê)
+            guard let p = m.pendencias.first(where: { $0.id == q["id"] }) else { return }
             Painel.shared.mostrar(.pendencias)
             Painel.shared.fixo = q["fixo"] == "1"
-            if m.pendencias.isEmpty == false, !m.pendencias.contains(where: { $0.id == id }) { m.pendencias.insert(p, at: 0) }
             m.texto = q["filtro"] ?? ""
-            switch q["nome"] {
-            case "rascunho": m.rascunho(p)
-            case "cobrei": m.cobrei(p)
-            default: break
-            }
+            m.rascunho(p)
         case "ilha":
             if q["expandir"] == "1" && !Ilha.shared.expandida { Ilha.shared.clicar() }
-        case "diagnostico":
-            let st = AVCaptureDevice.authorizationStatus(for: .audio)
-            let nomes = [0: "naoPedido", 1: "restrito", 2: "negado", 3: "liberado"]
-            let txt = "microfone \(nomes[st.rawValue] ?? "\(st.rawValue)")\nbundle \(Bundle.main.bundlePath)\nid \(Bundle.main.bundleIdentifier ?? "-")\ndispositivos \(AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone], mediaType: .audio, position: .unspecified).devices.map(\.localizedName))\n"
-            try? txt.write(toFile: q["saida"] ?? NSTemporaryDirectory() + "pink-diag.txt", atomically: true, encoding: .utf8)
         case "tecla":
-            // gancho de teste: manda uma tecla pela mesma porta do teclado (sendEvent da janela)
+            // manda uma tecla pela mesma porta do teclado (sendEvent da janela)
             if let j = Painel.shared.janela, let c = UInt16(q["codigo"] ?? "") {
                 var f: NSEvent.ModifierFlags = []
                 if q["shift"] == "1" { f.insert(.shift) }
@@ -109,26 +118,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     j.sendEvent(e)
                 }
             }
+        case "diagnostico":
+            let st = AVCaptureDevice.authorizationStatus(for: .audio)
+            let nomes = [0: "naoPedido", 1: "restrito", 2: "negado", 3: "liberado"]
+            let txt = "microfone \(nomes[st.rawValue] ?? "\(st.rawValue)")\nbundle \(Bundle.main.bundlePath)\n"
+            try? txt.write(to: AppDelegate.saidaDeTeste(q["saida"], padrao: "diagnostico.txt"), atomically: true, encoding: .utf8)
         case "foto":
-            let saida = q["saida"] ?? NSTemporaryDirectory() + "pink.png"
-            let alvo: NSWindow? = {
-                switch q["janela"] {
-                case "ilha": return Ilha.shared.janela
-                default: return Painel.shared.janela
-                }
-            }()
-            if let v = alvo?.contentView { foto(v, saida) }
-        case "pendencias":
-            MenuBarra.shared.abrirPendencias()
+            let alvo: NSWindow? = q["janela"] == "ilha" ? Ilha.shared.janela : Painel.shared.janela
+            if let v = alvo?.contentView { foto(v, AppDelegate.saidaDeTeste(q["saida"], padrao: "foto.png")) }
         default:
             Painel.shared.mostrar()
         }
     }
 
-    private func foto(_ v: NSView, _ caminho: String) {
+    /// Arquivo de saída dos ganchos: sempre em <tmp>/pink-teste, só o nome vem da URL.
+    static func saidaDeTeste(_ pedido: String?, padrao: String) -> URL {
+        let pasta = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("pink-teste")
+        try? FileManager.default.createDirectory(at: pasta, withIntermediateDirectories: true)
+        let nome = URL(fileURLWithPath: pedido ?? padrao).lastPathComponent
+        return pasta.appendingPathComponent(nome.isEmpty || nome.hasPrefix(".") ? padrao : nome)
+    }
+
+    /// Só aceita arquivo que, resolvido, fica dentro da pasta de áudios.
+    static func dentroDosAudios(_ caminho: String) -> URL? {
+        let pasta = URL(fileURLWithPath: Prefs.shared.audios).standardizedFileURL.resolvingSymlinksInPath().path + "/"
+        let url = URL(fileURLWithPath: caminho).standardizedFileURL.resolvingSymlinksInPath()
+        return url.path.hasPrefix(pasta) ? url : nil
+    }
+
+    private func foto(_ v: NSView, _ destino: URL) {
         guard let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
         v.cacheDisplay(in: v.bounds, to: rep)
-        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: caminho))
+        try? rep.representation(using: .png, properties: [:])?.write(to: destino)
     }
 }
 

@@ -1,63 +1,110 @@
 import AppKit
 import SwiftUI
 
+/// Aviso de uma operação que terminou mas pede atenção (vira erro na ilha).
+struct Aviso: LocalizedError {
+    let mensagem: String
+    var errorDescription: String? { mensagem }
+}
+
+/// Ficha já com as citações lidas.
+struct FichaLida: Equatable {
+    var nome: String
+    var quem: String
+    var aberto: [String]
+    var mudou: [String]
+    var pauta: [String]
+    var notas: [String]
+
+    init(_ f: FichaIA) {
+        nome = f.nome ?? ""
+        let quem = Resposta.ler(linhas: [f.quem ?? ""])
+        let aberto = Resposta.ler(linhas: f.aberto ?? [])
+        let mudou = Resposta.ler(linhas: f.mudou ?? [])
+        let pauta = Resposta.ler(linhas: f.pauta ?? [])
+        self.quem = quem.linhas.first ?? ""
+        self.aberto = aberto.linhas
+        self.mudou = mudou.linhas
+        self.pauta = pauta.linhas
+        var vistas = Set<String>()
+        notas = (quem.notas + aberto.notas + mudou.notas + pauta.notas).filter { vistas.insert($0.lowercased()).inserted }
+    }
+}
+
+/// Modelo da barra de comando. É o dono de toda operação: começa, cancela a anterior, cuida das fases
+/// da ilha e só deixa a operação mais recente mexer na tela. Cada modo de captura tem a sua Revisão.
 @MainActor
 final class PainelModelo: ObservableObject {
     static let shared = PainelModelo()
+
+    let ia: ConsultaIA
+    let cerebro: () -> Cerebro
+    let estado: Estado
+    /// Pede pra barra aparecer (ex. a revisão da nota de voz ficou pronta). Quem liga é o AppDelegate.
+    var aoPedirPainel: () -> Void = {}
+
+    init(ia: ConsultaIA = ClaudeCLI.shared, cerebro: @escaping () -> Cerebro = { .real }, estado: Estado? = nil) {
+        self.ia = ia
+        self.cerebro = cerebro
+        self.estado = estado ?? .shared
+    }
 
     @Published var texto = ""
     @Published var modo: Modo = .perguntar { didSet { if oldValue != modo { aoTrocarModo() } } }
     @Published var inicio = true
     @Published var selecao = 0
-    @Published var rodando = false
+    @Published private(set) var rodando = false
     @Published var erro: String?
-    @Published var foco = 0
-    @Published var alturaMax: CGFloat = 700 // muda pra pedir foco na caixa
+    @Published var foco = 0 // muda pra pedir foco na caixa
+    @Published var alturaMax: CGFloat = 700
 
     // Perguntar
-    @Published var resposta = ""
-    @Published var notas: [String] = []
+    @Published private(set) var resposta = Resposta.Lida(texto: "", notas: [])
 
-    // Revisão (anotar, voz, colar, reunião)
-    @Published var itens: [ItemRev] = []
-    @Published var temRevisao = false
-    @Published var transcricao = ""
+    // Revisões: uma por modo de captura, nunca compartilhada
+    @Published private(set) var revisoes: [Modo: Revisao] = [:]
+    @Published private(set) var transcricoes: [Modo: String] = [:]
     @Published var colado = ""
 
-    // Voz e reunião
+    // Reunião
     @Published var anotacoesReuniao = ""
-    @Published var ata: AtaIA?
-    @Published var ataTitulo = ""
-    @Published var ataResumo = ""
-    @Published var ataDecisoes = ""
-    @Published var ataParticipantes = ""
-    @Published var ataGravada: URL?
-    @Published var audio: URL?
+    /// Título dado quando a gravação começou (o texto da caixa pode mudar depois).
+    private(set) var tituloReuniao = ""
     private var vozPorAtalho = false
     private var apertouEm: Date?
 
     // Ficha, Drive, Pendências
-    @Published var ficha: FichaIA?
-    @Published var drive: [DriveItem] = []
-    @Published var buscouDrive = false
-    @Published var pendencias: [Pendencia] = []
-    @Published var rascunhos: [String: String] = [:]
-    @Published var confirmando: String?
-    @Published var cobradas: Set<String> = []
+    @Published private(set) var ficha: FichaLida?
+    @Published private(set) var drive: [DriveItem] = []
+    @Published private(set) var buscouDrive = false
+    @Published private(set) var pendencias: [Pendencia] = []
+    @Published private(set) var carregandoPendencias = false
+    @Published private(set) var rascunhos: [String: String] = [:]
+    @Published private(set) var confirmando: String?
+    @Published private(set) var cobradas: Set<String> = []
 
-    private var tarefa: Task<Void, Never>?
+    private(set) var tarefa: Task<Void, Never>?
+    private var operacao = 0
+    /// Frase do desfecho quando a sorteada mentiria (separar itens não é guardar).
+    private var fraseDoDesfecho: String?
     /// Último texto enviado; se a caixa ainda tem ele ao trocar de modo, limpa.
     private var textoEnviado = ""
 
-    var estado: Estado { Estado.shared }
     var gravador: Gravador { Gravador.shared }
+
+    func revisao(_ m: Modo) -> Revisao? { revisoes[m] }
+
+    /// Põe uma revisão pronta no modo dela. Cada modo de captura tem só a sua.
+    func receber(_ r: Revisao, para m: Modo) {
+        precondition(m.capturaItens, "só modo de captura tem revisão")
+        revisoes[m] = r
+    }
 
     // MARK: navegação
 
     func escolher(_ m: Modo) {
         modo = m
         inicio = false
-        Estado.shared.modoAtual = m
         foco += 1
     }
 
@@ -71,6 +118,11 @@ final class PainelModelo: ObservableObject {
         selecao = modo.rawValue
     }
 
+    /// A barra sumiu: volta pra lista, a não ser que tenha algo em andamento ou pra revisar.
+    func aoEsconderPainel() {
+        if !rodando && revisoes[modo] == nil && modo != .reuniao { voltarInicio() }
+    }
+
     private func aoTrocarModo() {
         if !texto.isEmpty && texto == textoEnviado { texto = "" }
         erro = nil
@@ -78,14 +130,13 @@ final class PainelModelo: ObservableObject {
         if modo == .pendencias && pendencias.isEmpty { carregarPendencias() }
     }
 
-    /// Itens da lista do começo: 8 modos. "Cobrar hoje" vem embaixo.
-    var cobrarHoje: [Pendencia] { Estado.shared.cobrarHoje }
+    var cobrarHoje: [Pendencia] { estado.cobrarHoje }
 
     // MARK: enviar
 
     func enviar() {
         if inicio && texto.trimmingCharacters(in: .whitespaces).isEmpty {
-            if selecao < Modo.allCases.count { escolher(Modo(rawValue: selecao)!) }
+            if let m = Modo(rawValue: selecao) { escolher(m) }
             else {
                 let i = selecao - Modo.allCases.count
                 if i < cobrarHoje.count { escolher(.pendencias); texto = cobrarHoje[i].titulo }
@@ -97,136 +148,113 @@ final class PainelModelo: ObservableObject {
         let t = texto.trimmingCharacters(in: .whitespacesAndNewlines)
         switch modo {
         case .perguntar: guard !t.isEmpty else { return }; perguntar(t)
-        case .anotar: guard !t.isEmpty else { return }; extrair(Prompts.anotar(t))
+        case .anotar: guard !t.isEmpty else { return }; extrair(Prompts.anotar(t), para: .anotar, origem: t)
         case .voz: alternarVoz()
         case .reuniao: alternarReuniao()
         case .colar:
             let c = colado.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !c.isEmpty else { erro = "Cola a conversa na caixa grande."; return }
-            extrair(Prompts.colar(c))
+            extrair(Prompts.colar(c), para: .colar, origem: c)
         case .ficha: guard !t.isEmpty else { return }; montarFicha(t)
         case .drive: guard !t.isEmpty else { return }; buscarDrive(t)
         case .pendencias: carregarPendencias()
         }
     }
 
-    func cancelar() {
+    // MARK: operações
+
+    /// Roda uma operação longa. Cancela a anterior; só a mais recente mexe em `rodando`, `erro` e na ilha.
+    /// `vivo()` diz se esta operação ainda é a atual (use antes de mexer na tela depois de um await).
+    private func executar(_ fase: Fase, _ trabalho: @escaping (_ vivo: @escaping () -> Bool) async throws -> String) {
         tarefa?.cancel()
-        IA.shared.cancelar()
+        operacao += 1
+        let minha = operacao
+        let vivo: () -> Bool = { [weak self] in self?.operacao == minha }
+        erro = nil
+        rodando = true
+        fraseDoDesfecho = nil
+        estado.entrar(fase)
+        tarefa = Task {
+            do {
+                let r = try await trabalho(vivo)
+                guard vivo() else { return }
+                rodando = false
+                estado.entrar(.sucesso, resultado: r, frase: fraseDoDesfecho)
+            } catch {
+                guard vivo() else { return }
+                rodando = false
+                if (error as? ErroIA) == .cancelado || error is CancellationError { estado.entrar(.parado); return }
+                erro = error.localizedDescription
+                estado.erro(error.localizedDescription)
+            }
+        }
+    }
+
+    func cancelar() {
+        operacao += 1
+        tarefa?.cancel()
+        ia.cancelar()
         if gravador.gravando { gravador.cancelar() }
         rodando = false
         estado.entrar(.parado)
     }
 
-    private func comecar() {
-        erro = nil
-        rodando = true
-    }
-
-    private func falhar(_ e: Error) {
-        rodando = false
-        if case ErroIA.cancelado = e { estado.entrar(.parado); return }
-        erro = e.localizedDescription
-        estado.erro(e.localizedDescription)
+    private func buscando(_ vivo: @escaping () -> Bool) -> (String) -> Void {
+        { [weak self] _ in if vivo() { self?.estado.entrar(.buscando) } }
     }
 
     // MARK: 1 perguntar
 
     func perguntar(_ q: String) {
-        comecar()
-        resposta = ""
-        notas = []
-        estado.entrar(.pensando)
-        tarefa = Task {
-            do {
-                let r = try await IA.shared.rodar(Prompts.perguntar(q), aoTexto: { [weak self] t in
-                    self?.resposta = t
-                    self?.notas = notasDaResposta(t)
-                    if Estado.shared.fase != .pensando { Estado.shared.entrar(.pensando) }
-                }, aoFerramenta: { _ in Estado.shared.entrar(.buscando) })
-                resposta = r.trimmingCharacters(in: .whitespacesAndNewlines)
-                notas = notasDaResposta(r)
-                rodando = false
-                estado.entrar(.sucesso, resultado: limparResposta(resposta).texto)
-            } catch { falhar(error) }
+        resposta = Resposta.Lida(texto: "", notas: [])
+        executar(.pensando) { [unowned self] vivo in
+            let r = try await ia.rodar(Prompts.perguntar(q), aoTexto: { [weak self] t in
+                guard let self, vivo() else { return }
+                resposta = Resposta.ler(t)
+                if estado.fase != .pensando { estado.entrar(.pensando) }
+            }, aoFerramenta: buscando(vivo))
+            let lida = Resposta.ler(r)
+            if vivo() { resposta = lida }
+            return lida.texto
         }
     }
 
     // MARK: 2 anotar / 5 colar
 
-    func extrair(_ prompt: String, depois: (() -> Void)? = nil) {
-        comecar()
-        itens = []
-        temRevisao = false
-        estado.entrar(.pensando)
-        tarefa = Task {
-            do {
-                let r = try await IA.shared.json(ItensIA.self, prompt, aoFerramenta: { _ in Estado.shared.entrar(.buscando) })
-                itens = r.itens.map(ItemRev.init)
-                temRevisao = true
-                rodando = false
-                estado.entrar(.sucesso, resultado: "\(itens.count) itens pra revisar. Nada gravado ainda.")
-                estado.falar(itens.isEmpty ? "Não achei nada pra guardar." : "Revisa e grava o que quiser.")
-                depois?()
-            } catch { falhar(error) }
+    func extrair(_ prompt: String, para m: Modo, origem: String) {
+        revisoes[m] = nil
+        executar(.pensando) { [unowned self] vivo in
+            let r = try await ia.json(ItensIA.self, prompt, aoFerramenta: buscando(vivo))
+            guard vivo() else { return "" }
+            receber(Revisao(itens: r.itens, origem: origem), para: m)
+            fraseDoDesfecho = "Pronto pra revisar. Nada gravado ainda."
+            return "\(r.itens.count) itens pra revisar. Nada gravado ainda."
         }
     }
 
-    /// GRAVA: só roda pelo botão "gravar selecionados".
-    func gravarSelecionados() {
-        tarefa = Task {
-            rodando = true
-            estado.entrar(.buscando)
-            var falhas = 0
-            if ata != nil && ataGravada == nil {
-                do { ataGravada = try gravarAta() } catch { falhas += 1; erro = "Ata não gravada. \(error.localizedDescription)" }
-            }
-            for i in itens.indices where itens[i].selecionado && !itens[i].gravado {
-                if await gravar(i) == false { falhas += 1 }
-            }
-            rodando = false
+    /// GRAVA: só pelo botão "gravar selecionados" da revisão.
+    func gravarSelecionados(_ r: Revisao) {
+        executar(.buscando) { [unowned self] _ in
+            let falhas = await r.gravarSelecionados(em: cerebro())
             NotificationCenter.default.post(name: .pendenciasMudaram, object: nil)
-            if falhas == 0 { estado.entrar(.sucesso, resultado: "Gravado no cérebro.") }
-            else { estado.entrar(.erro, resultado: "\(falhas) itens precisam de atenção.") }
+            if falhas > 0 { throw Aviso(mensagem: "\(falhas) itens precisam de atenção.") }
+            return "Gravado no cérebro."
         }
     }
 
-    @discardableResult
-    func gravar(_ i: Int, criar: String? = nil, nova: Bool = false) async -> Bool {
-        var it = itens[i]
-        it.situacao = .gravando
-        itens[i] = it
-        let s: Saida
-        if it.tipo == .fato {
-            s = await Cerebro.gravarFato(nota: it.nota, texto: it.texto, criar: criar)
-        } else {
-            s = await Cerebro.gravarPendencia(titulo: it.titulo, com: it.com, proximo: it.proximo, cobrar: it.cobrar, nova: nova)
-        }
-        switch (it.tipo, s.codigo) {
-        case (_, 0): itens[i].situacao = .gravado(s.out.trimmingCharacters(in: .whitespacesAndNewlines))
-        case (.fato, 2): itens[i].situacao = .naoExiste(s.tudo.trimmingCharacters(in: .whitespacesAndNewlines))
-        case (.pendencia, 3): itens[i].situacao = .parecida(s.tudo.trimmingCharacters(in: .whitespacesAndNewlines))
-        default: itens[i].situacao = .erro(s.tudo.isEmpty ? "saiu com \(s.codigo)" : String(s.tudo.suffix(300)))
-        }
-        return s.ok
-    }
-
-    func gravarUm(_ id: UUID, criar: String? = nil, nova: Bool = false) {
-        guard let i = itens.firstIndex(where: { $0.id == id }) else { return }
+    /// GRAVA um item só, pelos botões "é pessoa nova, criar" e "gravar como nova".
+    func gravarUm(_ r: Revisao, _ id: UUID, criar: String? = nil, nova: Bool = false) {
         Task {
-            if await gravar(i, criar: criar, nova: nova) {
+            if await r.gravarItem(id, criar: criar, nova: nova, em: cerebro()) == true {
                 estado.entrar(.sucesso, resultado: "Gravado.")
                 NotificationCenter.default.post(name: .pendenciasMudaram, object: nil)
             }
         }
     }
 
-    func descartarRevisao() {
-        itens = []
-        temRevisao = false
-        ata = nil
-        ataGravada = nil
-        transcricao = ""
+    func descartar(_ m: Modo) {
+        revisoes[m] = nil
+        transcricoes[m] = nil
         estado.falar("Joguei fora. Ninguém viu.")
     }
 
@@ -243,7 +271,10 @@ final class PainelModelo: ObservableObject {
                 erro = nil
                 try await gravador.comecar(sufixo: "voz", pedacos: false)
                 estado.entrar(.gravando)
-            } catch { falhar(error) }
+            } catch {
+                erro = error.localizedDescription
+                estado.erro(error.localizedDescription)
+            }
         }
     }
 
@@ -254,24 +285,24 @@ final class PainelModelo: ObservableObject {
         }
     }
 
-    /// Transcreve um áudio e manda pro fluxo do Anotar.
+    /// Transcreve um áudio e manda pro mesmo fluxo do Anotar, numa revisão só da nota de voz.
     func processarVoz(_ url: URL) {
-        modo = .voz
-        inicio = false
+        escolher(.voz)
         texto = ""
-        audio = url
-        comecar()
-        transcricao = ""
-        itens = []
-        temRevisao = false
-        estado.entrar(.transcrevendo)
-        tarefa = Task {
-            do {
-                let t = try await Transcricao.transcrever(url)
-                transcricao = t
-                guard !t.isEmpty else { throw Transcricao.Erro.falhou("Não ouvi nada nesse áudio.") }
-                extrair(Prompts.anotar(t)) { Painel.shared.mostrar() }
-            } catch { falhar(error) }
+        revisoes[.voz] = nil
+        transcricoes[.voz] = ""
+        executar(.transcrevendo) { [unowned self] vivo in
+            let t = try await Transcricao.transcrever(url)
+            guard vivo() else { return "" }
+            transcricoes[.voz] = t
+            guard !t.isEmpty else { throw Transcricao.Erro.falhou("Não ouvi nada nesse áudio.") }
+            estado.entrar(.pensando)
+            let r = try await ia.json(ItensIA.self, Prompts.anotar(t), aoFerramenta: buscando(vivo))
+            guard vivo() else { return "" }
+            receber(Revisao(itens: r.itens, origem: t), para: .voz)
+            fraseDoDesfecho = "Pronto pra revisar. Nada gravado ainda."
+            aoPedirPainel()
+            return "\(r.itens.count) itens pra revisar. Nada gravado ainda."
         }
     }
 
@@ -279,8 +310,7 @@ final class PainelModelo: ObservableObject {
         apertouEm = Date()
         if gravador.gravando && modo == .voz { pararVoz(); vozPorAtalho = false; apertouEm = nil; return }
         guard !gravador.gravando else { return }
-        modo = .voz
-        inicio = false
+        escolher(.voz)
         vozPorAtalho = true
         comecarVoz()
     }
@@ -298,96 +328,78 @@ final class PainelModelo: ObservableObject {
     }
 
     func comecarReuniao() {
+        tituloReuniao = texto.trimmingCharacters(in: .whitespaces)
         Task {
             do {
                 erro = nil
-                ata = nil
-                ataGravada = nil
-                itens = []
-                temRevisao = false
+                revisoes[.reuniao] = nil
+                transcricoes[.reuniao] = nil
                 try await gravador.comecar(sufixo: "reuniao", pedacos: true)
                 estado.entrar(.gravando)
-            } catch { falhar(error) }
+            } catch {
+                erro = error.localizedDescription
+                estado.erro(error.localizedDescription)
+            }
         }
     }
 
+    /// Para a gravação (ou usa um arquivo pronto), transcreve e monta a ata pra revisar.
     func encerrarReuniao(arquivo: URL? = nil) {
-        comecar()
-        ata = nil
-        ataGravada = nil
-        temRevisao = false
-        estado.entrar(.transcrevendo)
-        tarefa = Task {
+        if arquivo != nil { tituloReuniao = texto.trimmingCharacters(in: .whitespaces) }
+        revisoes[.reuniao] = nil
+        executar(.transcrevendo) { [unowned self] vivo in
             let gravado: URL? = arquivo == nil ? await gravador.parar() : arquivo
-            guard let url = gravado else { rodando = false; estado.entrar(.parado); return }
-            audio = url
-            do {
-                let t = try await Transcricao.transcrever(url)
-                transcricao = t
-                estado.entrar(.ata)
-                let a = try await IA.shared.json(AtaIA.self, Prompts.ata(titulo: texto, transcricao: t, anotacoes: anotacoesReuniao),
-                                                  aoFerramenta: { _ in Estado.shared.entrar(.buscando) })
-                ata = a
-                ataTitulo = (texto.isEmpty ? a.titulo : texto) ?? "Reunião"
-                ataResumo = a.resumo ?? ""
-                ataDecisoes = (a.decisoes ?? []).joined(separator: "\n")
-                ataParticipantes = (a.participantes ?? []).joined(separator: ", ")
-                itens = (a.itens ?? []).map(ItemRev.init)
-                temRevisao = true
-                rodando = false
-                estado.entrar(.sucesso, resultado: "Ata pronta pra revisar.")
-                Painel.shared.mostrar()
-            } catch { falhar(error) }
+            guard let url = gravado else { throw ErroIA.cancelado }
+            let t = try await Transcricao.transcrever(url)
+            guard vivo() else { return "" }
+            transcricoes[.reuniao] = t
+            estado.entrar(.ata)
+            let a = try await ia.json(AtaIA.self, Prompts.ata(titulo: tituloReuniao, transcricao: t, anotacoes: anotacoesReuniao),
+                                      aoFerramenta: buscando(vivo))
+            guard vivo() else { return "" }
+            let ata = AtaRascunho(a, tituloDado: tituloReuniao, anotacoes: anotacoesReuniao, audio: url.lastPathComponent)
+            receber(Revisao(itens: a.itens ?? [], ata: ata, origem: t), para: .reuniao)
+            fraseDoDesfecho = "Pronto pra revisar. Nada gravado ainda."
+            aoPedirPainel()
+            return "Ata pronta pra revisar."
         }
-    }
-
-    private func gravarAta() throws -> URL {
-        let dec = ataDecisoes.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-            .map { $0.hasPrefix("- ") ? String($0.dropFirst(2)) : $0 }
-        let parts = ataParticipantes.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        return try Cerebro.gravarAta(titulo: ataTitulo, data: Hoje.iso, resumo: ataResumo, participantes: parts,
-                                     decisoes: dec, anotacoes: anotacoesReuniao, audio: audio?.lastPathComponent ?? "")
     }
 
     // MARK: 6 ficha
 
     func montarFicha(_ q: String) {
-        comecar()
         ficha = nil
-        estado.entrar(.pensando)
-        tarefa = Task {
-            do {
-                ficha = try await IA.shared.json(FichaIA.self, Prompts.ficha(q), aoFerramenta: { _ in Estado.shared.entrar(.buscando) })
-                rodando = false
-                estado.entrar(.sucesso, resultado: ficha?.quem ?? "Ficha pronta.")
-            } catch { falhar(error) }
+        executar(.pensando) { [unowned self] vivo in
+            let f = FichaLida(try await ia.json(FichaIA.self, Prompts.ficha(q), aoFerramenta: buscando(vivo)))
+            guard vivo() else { return "" }
+            ficha = f
+            return f.quem.isEmpty ? "Ficha pronta." : f.quem
         }
     }
 
     // MARK: 7 drive
 
     func buscarDrive(_ termo: String) {
-        comecar()
-        estado.entrar(.buscando)
-        tarefa = Task {
-            let r = await Cerebro.drive(termo)
+        executar(.buscando) { [unowned self] vivo in
+            let r = await cerebro().drive(termo)
+            guard vivo() else { return "" }
+            if let e = r.erro { throw Aviso(mensagem: e) }
             drive = r.lista
             buscouDrive = true
-            rodando = false
-            if let e = r.erro { erro = e; estado.erro(e) }
-            else { estado.entrar(.sucesso, resultado: "\(r.lista.count) arquivos.") }
+            return "\(r.lista.count) arquivos."
         }
     }
 
     // MARK: 8 pendências
 
+    /// Carrega a lista sem mexer na operação em andamento (é só leitura rápida).
     func carregarPendencias() {
         let hoje = texto.trimmingCharacters(in: .whitespaces).lowercased() == "hoje"
-        rodando = true
-        tarefa = Task {
-            let r = await Cerebro.abertas(hoje: hoje)
+        carregandoPendencias = true
+        Task {
+            let r = await cerebro().abertas(hoje: hoje)
             pendencias = r.lista
-            rodando = false
+            carregandoPendencias = false
             if let e = r.erro { erro = e }
         }
     }
@@ -398,41 +410,47 @@ final class PainelModelo: ObservableObject {
         return pendencias.filter { "\($0.titulo) \($0.com) \($0.proximo) \($0.id)".lowercased().contains(f) }
     }
 
-    /// GRAVA: fato "cobrado pelo Brenno" na pendência.
+    /// GRAVA: fato "cobrado pelo Brenno" na pendência, pelo botão cobrei.
     func cobrei(_ p: Pendencia) {
         Task {
-            let s = await Cerebro.gravarFato(nota: p.id, texto: "cobrado pelo Brenno")
-            if s.ok { cobradas.insert(p.id); estado.entrar(.sucesso, resultado: "Anotei que você cobrou.") }
-            else { estado.erro(s.tudo) }
+            let r = await cerebro().marcarCobrado(p)
+            if r.ok { cobradas.insert(p.id); estado.entrar(.sucesso, resultado: "Anotei que você cobrou.") }
+            else { estado.erro(Self.texto(r)) }
         }
     }
 
     func rascunho(_ p: Pendencia) {
-        comecar()
         rascunhos[p.id] = ""
-        estado.entrar(.pensando)
-        tarefa = Task {
-            do {
-                let r = try await IA.shared.rodar(Prompts.cobranca(p), aoTexto: { [weak self] t in self?.rascunhos[p.id] = t },
-                                                  aoFerramenta: { _ in Estado.shared.entrar(.buscando) })
-                rascunhos[p.id] = r.trimmingCharacters(in: .whitespacesAndNewlines)
-                rodando = false
-                estado.entrar(.sucesso, resultado: r)
-            } catch { falhar(error) }
+        executar(.pensando) { [unowned self] vivo in
+            let r = try await ia.rodar(Prompts.cobranca(p), aoTexto: { [weak self] t in
+                if vivo() { self?.rascunhos[p.id] = t }
+            }, aoFerramenta: buscando(vivo))
+            let limpo = r.trimmingCharacters(in: .whitespacesAndNewlines)
+            if vivo() { rascunhos[p.id] = limpo }
+            return limpo
         }
     }
 
-    /// GRAVA: só depois do segundo clique.
+    /// GRAVA: só no segundo clique.
     func resolvida(_ p: Pendencia) {
         guard confirmando == p.id else { confirmando = p.id; return }
         confirmando = nil
         Task {
-            let s = await Cerebro.mudarStatus(id: p.id, status: "resolvida", motivo: "resolvida pelo Brenno no Pink")
-            if s.ok {
+            let r = await cerebro().resolver(p)
+            if r.ok {
                 pendencias.removeAll { $0.id == p.id }
                 estado.entrar(.sucesso, resultado: "Pendência fechada.")
                 NotificationCenter.default.post(name: .pendenciasMudaram, object: nil)
-            } else { estado.erro(s.tudo) }
+            } else { estado.erro(Self.texto(r)) }
+        }
+    }
+
+    // MARK: coisas pequenas
+
+    func abrirNota(_ nome: String) {
+        Task {
+            if let p = await cerebro().caminho(daNota: nome) { NSWorkspace.shared.open(URL(fileURLWithPath: p)) }
+            else { estado.falar("Não achei a nota \(nome).") }
         }
     }
 
@@ -440,5 +458,12 @@ final class PainelModelo: ObservableObject {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(s, forType: .string)
         estado.falar("Copiado. Você que manda, eu não.")
+    }
+
+    static func texto(_ r: ResultadoGravacao) -> String {
+        switch r {
+        case .gravado(let s), .parecida(let s), .erro(let s): return s
+        case .notaNaoExiste(let c): return "Essa nota não existe. \(c)"
+        }
     }
 }

@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 
 struct Pendencia: Identifiable, Hashable {
@@ -21,23 +20,132 @@ struct DriveItem: Identifiable, Hashable {
     var resumo: String = ""
 }
 
-/// Tudo que fala com o script do cérebro. Escrita só acontece pelas funções marcadas como GRAVA,
-/// chamadas a partir de um botão que o Brenno apertou.
-enum Cerebro {
-    static var script: String { Prefs.shared.cofre + "/_sistema/cerebro.py" }
+/// O que aconteceu ao gravar algo no cérebro. Quem chama não precisa saber os códigos de saída do script.
+enum ResultadoGravacao: Equatable {
+    case gravado(String)
+    /// fato numa nota que não existe; traz os candidatos que o script sugeriu
+    case notaNaoExiste(candidatos: String)
+    /// pendência parecida já existe em aberto
+    case parecida(String)
+    case erro(String)
 
-    static func rodar(_ args: [String]) async -> Saida {
-        await Shell.rodar(Prefs.shared.python, [script] + args, cwd: Prefs.shared.cofre)
+    var ok: Bool { if case .gravado = self { return true }; return false }
+}
+
+/// Costura do processo: em produção roda o cerebro.py, nos testes um adaptador de mentira.
+protocol ExecutorCerebro: Sendable {
+    func rodar(_ args: [String]) async -> Saida
+}
+
+/// Adaptador de produção: `python3 _sistema/cerebro.py <args>` com cwd no cofre.
+struct ScriptCerebro: ExecutorCerebro {
+    let python: String
+    let cofre: String
+    func rodar(_ args: [String]) async -> Saida {
+        await Shell.rodar(python, [cofre + "/_sistema/cerebro.py"] + args, cwd: cofre)
+    }
+}
+
+/// O cérebro do Brenno. Lê pendências, Drive e notas, e é o único caminho de escrita no cofre:
+/// fatos, pendências, status e atas. Escrita só é chamada a partir de um botão que o Brenno apertou.
+struct Cerebro {
+    let cofre: String
+    let executor: ExecutorCerebro
+
+    /// O cérebro de verdade, com o cofre e o python das preferências.
+    static var real: Cerebro {
+        let p = Prefs.shared
+        return Cerebro(cofre: p.cofre, executor: ScriptCerebro(python: p.python, cofre: p.cofre))
     }
 
     // MARK: leitura
 
-    static func abertas(hoje: Bool = false) async -> (lista: [Pendencia], total: Int, erro: String?) {
-        let s = await rodar(hoje ? ["abertas", "--hoje"] : ["abertas"])
-        guard s.ok else { return ([], 0, s.tudo.isEmpty ? "cerebro.py saiu com \(s.codigo)" : s.tudo) }
+    struct Abertas: Equatable {
         var lista: [Pendencia] = []
         var total = 0
-        for linha in s.out.split(separator: "\n").map(String.init) {
+        var erro: String?
+    }
+
+    func abertas(hoje: Bool = false) async -> Abertas {
+        let s = await executor.rodar(hoje ? ["abertas", "--hoje"] : ["abertas"])
+        guard s.ok else { return Abertas(erro: s.tudo.isEmpty ? "cerebro.py saiu com \(s.codigo)" : s.tudo) }
+        let l = Cerebro.lerAbertas(s.out)
+        return Abertas(lista: l.lista, total: l.total)
+    }
+
+    func drive(_ termo: String) async -> (lista: [DriveItem], erro: String?) {
+        let s = await executor.rodar(["drive", termo])
+        guard s.ok else { return ([], s.tudo) }
+        return (Cerebro.lerDrive(s.out), nil)
+    }
+
+    /// Caminho do arquivo .md de uma nota pelo nome, ou pelo apelido (o script resolve).
+    func caminho(daNota nome: String) async -> String? {
+        let chave = nome.components(separatedBy: "|").first!.trimmingCharacters(in: .whitespaces).lowercased()
+        if let p = Cerebro.indice(cofre, refazer: false)[chave] { return p }
+        if let p = Cerebro.indice(cofre, refazer: true)[chave] { return p }
+        let q = await executor.rodar(["quem", nome]).tudo
+        if let linha = q.split(separator: "\n").first(where: { $0.hasPrefix("é ") }) {
+            return cofre + "/" + linha.dropFirst(2).trimmingCharacters(in: .whitespaces)
+        }
+        return nil
+    }
+
+    // MARK: escrita (só por botão)
+
+    func gravar(_ item: ItemRev, criar: String? = nil, nova: Bool = false) async -> ResultadoGravacao {
+        if item.tipo == .fato {
+            var a = ["fato", item.nota, item.texto]
+            if let criar { a += ["--criar", criar] }
+            return Cerebro.resultado(await executor.rodar(a), codigoNaoExiste: 2)
+        }
+        var a = ["pendencia", "--titulo", item.titulo, "--com", item.com, "--origem", "pink"]
+        if !item.proximo.isEmpty { a += ["--proximo", item.proximo] }
+        if !item.cobrar.isEmpty { a += ["--cobrar", item.cobrar] }
+        if nova { a.append("--nova") }
+        return Cerebro.resultado(await executor.rodar(a), codigoParecida: 3)
+    }
+
+    /// Fato "cobrado pelo Brenno" na nota da pendência.
+    func marcarCobrado(_ p: Pendencia) async -> ResultadoGravacao {
+        Cerebro.resultado(await executor.rodar(["fato", p.id, "cobrado pelo Brenno"]), codigoNaoExiste: 2)
+    }
+
+    func resolver(_ p: Pendencia) async -> ResultadoGravacao {
+        Cerebro.resultado(await executor.rodar(["status", p.id, "resolvida", "resolvida pelo Brenno no Pink"]))
+    }
+
+    /// Cria a nota da ata em Reuniões/AAAA-MM-DD Título.md. Nunca sobrescreve: acrescenta 2, 3...
+    func gravarAta(_ ata: AtaRascunho, data: String = Hoje.iso) throws -> URL {
+        let limpo = ata.titulo.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "").trimmingCharacters(in: .whitespaces)
+        let base = limpo.isEmpty ? "Reunião" : limpo
+        let pasta = URL(fileURLWithPath: cofre).appendingPathComponent("Reuniões")
+        try FileManager.default.createDirectory(at: pasta, withIntermediateDirectories: true)
+        var nome = "\(data) \(base)"
+        var url = pasta.appendingPathComponent(nome + ".md")
+        var n = 2
+        while FileManager.default.fileExists(atPath: url.path) {
+            nome = "\(data) \(base) \(n)"; url = pasta.appendingPathComponent(nome + ".md"); n += 1
+        }
+        try Cerebro.markdownDaAta(ata, nome: nome, data: data).write(to: url, atomically: true, encoding: .utf8)
+        return url
+    }
+
+    // MARK: por dentro
+
+    static func resultado(_ s: Saida, codigoNaoExiste: Int32? = nil, codigoParecida: Int32? = nil) -> ResultadoGravacao {
+        let t = s.tudo.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.ok { return .gravado(s.out.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        if s.codigo == codigoNaoExiste { return .notaNaoExiste(candidatos: t) }
+        if s.codigo == codigoParecida { return .parecida(t) }
+        return .erro(t.isEmpty ? "cerebro.py saiu com \(s.codigo)" : String(t.suffix(300)))
+    }
+
+    /// `id | status | título | com X | desde D | cobrar D | próximo: P`, última linha `N abertas`.
+    static func lerAbertas(_ out: String) -> (lista: [Pendencia], total: Int) {
+        var lista: [Pendencia] = []
+        var total = 0
+        for linha in out.split(separator: "\n").map(String.init) {
             let l = linha.trimmingCharacters(in: .whitespaces)
             if l.hasSuffix(" abertas") || l.hasSuffix(" aberta"), let n = Int(l.split(separator: " ").first ?? "") { total = n; continue }
             if l.hasPrefix("cérebro ·") { continue }
@@ -58,68 +166,32 @@ enum Cerebro {
             }
             lista.append(p)
         }
-        return (lista, max(total, lista.count), nil)
+        return (lista, max(total, lista.count))
     }
 
-    static func drive(_ termo: String) async -> (lista: [DriveItem], erro: String?) {
-        let s = await rodar(["drive", termo])
-        guard s.ok else { return ([], s.tudo) }
+    /// Linha `Nome [tipo, data] Pasta`, depois `  link` e às vezes `  resumo`.
+    static func lerDrive(_ out: String) -> [DriveItem] {
         var lista: [DriveItem] = []
-        for linha in s.out.split(separator: "\n", omittingEmptySubsequences: true).map(String.init) {
+        for linha in out.split(separator: "\n", omittingEmptySubsequences: true).map(String.init) {
             if linha.hasPrefix("  ") {
                 let t = linha.trimmingCharacters(in: .whitespaces)
                 guard !lista.isEmpty else { continue }
                 if t.hasPrefix("http") { lista[lista.count - 1].link = t }
                 else { lista[lista.count - 1].resumo += (lista[lista.count - 1].resumo.isEmpty ? "" : " ") + t }
+            } else if let r = linha.range(of: " [") {
+                lista.append(DriveItem(nome: String(linha[..<r.lowerBound]),
+                                       detalhe: String(linha[r.lowerBound...]).trimmingCharacters(in: .whitespaces)))
             } else {
-                // "Nome.pdf [pdf, 2024-01-11] Pasta/Sub"
-                if let r = linha.range(of: " [") {
-                    let nome = String(linha[..<r.lowerBound])
-                    let resto = String(linha[r.lowerBound...]).trimmingCharacters(in: .whitespaces)
-                    lista.append(DriveItem(nome: nome, detalhe: resto))
-                } else {
-                    lista.append(DriveItem(nome: linha))
-                }
+                lista.append(DriveItem(nome: linha))
             }
         }
-        return (lista, nil)
+        return lista
     }
 
-    static func quem(_ nome: String) async -> String { (await rodar(["quem", nome])).tudo }
-
-    // MARK: GRAVA (só por botão)
-
-    static func gravarFato(nota: String, texto: String, criar: String? = nil) async -> Saida {
-        var a = ["fato", nota, texto]
-        if let criar { a += ["--criar", criar] }
-        return await rodar(a)
-    }
-
-    static func gravarPendencia(titulo: String, com: String, proximo: String, cobrar: String, nova: Bool) async -> Saida {
-        var a = ["pendencia", "--titulo", titulo, "--com", com, "--origem", "pink"]
-        if !proximo.isEmpty { a += ["--proximo", proximo] }
-        if !cobrar.isEmpty { a += ["--cobrar", cobrar] }
-        if nova { a.append("--nova") }
-        return await rodar(a)
-    }
-
-    static func mudarStatus(id: String, status: String, motivo: String) async -> Saida {
-        await rodar(["status", id, status, motivo])
-    }
-
-    static func gravarAta(titulo: String, data: String, resumo: String, participantes: [String], decisoes: [String], anotacoes: String, audio: String) throws -> URL {
-        let limpo = titulo.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "").trimmingCharacters(in: .whitespaces)
-        let pasta = URL(fileURLWithPath: Prefs.shared.cofre).appendingPathComponent("Reuniões")
-        try FileManager.default.createDirectory(at: pasta, withIntermediateDirectories: true)
-        var nome = "\(data) \(limpo.isEmpty ? "Reunião" : limpo)"
-        var url = pasta.appendingPathComponent(nome + ".md")
-        var n = 2
-        while FileManager.default.fileExists(atPath: url.path) {
-            nome = "\(data) \(limpo) \(n)"; url = pasta.appendingPathComponent(nome + ".md"); n += 1
-        }
-        let parts = participantes.map { "[[\($0)]]" }.joined(separator: ", ")
-        let dec = decisoes.isEmpty ? "- nenhuma registrada" : decisoes.map { "- \($0)" }.joined(separator: "\n")
-        let md = """
+    static func markdownDaAta(_ ata: AtaRascunho, nome: String, data: String) -> String {
+        let parts = ata.listaParticipantes.map { "[[\($0)]]" }.joined(separator: ", ")
+        let dec = ata.listaDecisoes.isEmpty ? "- nenhuma registrada" : ata.listaDecisoes.map { "- \($0)" }.joined(separator: "\n")
+        return """
         ---
         tipo: reuniao
         aliases: []
@@ -128,128 +200,36 @@ enum Cerebro {
         # \(nome)
 
         ## Resumo
-        \(resumo)
+        \(ata.resumo)
         Participantes \(parts)
 
         ## Decisões
         \(dec)
 
         ## Minhas anotações
-        \(anotacoes.trimmingCharacters(in: .whitespacesAndNewlines))
+        \(ata.anotacoes.trimmingCharacters(in: .whitespacesAndNewlines))
 
         ## Histórico
-        - \(Hoje.iso) · reunião gravada pelo Pink, áudio e transcrição em _fora-do-cofre/audios/\(audio)
+        - \(data) · reunião gravada pelo Pink, áudio e transcrição em _fora-do-cofre/audios/\(ata.audio)
 
         """
-        try md.write(to: url, atomically: true, encoding: .utf8)
-        return url
     }
 
-    // MARK: abrir notas
+    nonisolated(unsafe) private static var indices: [String: [String: String]] = [:]
+    private static let trava = NSLock()
 
-    private static var indice: [String: String] = [:]
-
-    private static func indexar() {
+    private static func indice(_ cofre: String, refazer: Bool) -> [String: String] {
+        trava.lock(); defer { trava.unlock() }
+        if !refazer, let i = indices[cofre], !i.isEmpty { return i }
         var novo: [String: String] = [:]
-        let raiz = URL(fileURLWithPath: Prefs.shared.cofre)
-        let fm = FileManager.default
-        if let en = fm.enumerator(at: raiz, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
+        if let en = FileManager.default.enumerator(at: URL(fileURLWithPath: cofre), includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
             for case let u as URL in en {
                 if u.lastPathComponent == "_sistema" { en.skipDescendants(); continue }
                 guard u.pathExtension == "md" else { continue }
                 novo[u.deletingPathExtension().lastPathComponent.lowercased()] = u.path
             }
         }
-        indice = novo
+        indices[cofre] = novo
+        return novo
     }
-
-    static func caminho(daNota nome: String) async -> String? {
-        let chave = nome.components(separatedBy: "|").first!.trimmingCharacters(in: .whitespaces).lowercased()
-        if indice.isEmpty { indexar() }
-        if let p = indice[chave] { return p }
-        indexar()
-        if let p = indice[chave] { return p }
-        // apelido: o script resolve
-        let q = await quem(nome)
-        if let linha = q.split(separator: "\n").first(where: { $0.hasPrefix("é ") }) {
-            let rel = linha.dropFirst(2).trimmingCharacters(in: .whitespaces)
-            return Prefs.shared.cofre + "/" + rel
-        }
-        return nil
-    }
-
-    static func abrirNota(_ nome: String) {
-        Task {
-            if let p = await caminho(daNota: nome) {
-                await MainActor.run { _ = NSWorkspace.shared.open(URL(fileURLWithPath: p)) }
-            } else {
-                await MainActor.run { Estado.shared.falar("Não achei a nota \(nome).") }
-            }
-        }
-    }
-}
-
-/// Acha os [[links]] de um texto.
-func notasCitadas(_ texto: String) -> [String] {
-    var achadas: [String] = []
-    var resto = Substring(texto)
-    while let a = resto.range(of: "[["), let b = resto[a.upperBound...].range(of: "]]") {
-        let nome = String(resto[a.upperBound..<b.lowerBound]).components(separatedBy: "|").first!.trimmingCharacters(in: .whitespaces)
-        if !nome.isEmpty, !achadas.contains(nome) { achadas.append(nome) }
-        resto = resto[b.upperBound...]
-    }
-    return achadas
-}
-
-private let cachoDeLinks = try! NSRegularExpression(pattern: #"[ \t]*\[\[[^\]]+\]\](?:[ \t,;]*\[\[[^\]]+\]\])+"#)
-private let linkFonteNoFim = try! NSRegularExpression(pattern: #"(?<=[\p{L}\p{N}\)])[ \t]+\[\[([^\]|]+)(?:\|[^\]]+)?\]\](?=[ \t]*(?:[.!?]|$))"#, options: [.anchorsMatchLines])
-
-/// Separa o texto que o Brenno lê das notas de fonte.
-/// Tira a linha FONTES, cachos de links sem texto no meio ("[[A]] [[B]]") e link de fonte grudado
-/// no fim da frase quando o mesmo nome já apareceu em texto normal ali antes.
-func limparResposta(_ bruto: String) -> (texto: String, fontes: [String]) {
-    var fontes: [String] = []
-    var linhas: [String] = []
-    for l in bruto.components(separatedBy: "\n") {
-        let t = l.trimmingCharacters(in: .whitespaces)
-        let semMarca = t.replacingOccurrences(of: "*", with: "")
-        if semMarca.uppercased().hasPrefix("FONTES") || semMarca.uppercased().hasPrefix("FONTE ") || semMarca.uppercased().hasPrefix("NOTAS ") {
-            fontes += notasCitadas(t)
-            continue
-        }
-        linhas.append(l)
-    }
-    var texto = linhas.joined(separator: "\n")
-
-    // cacho "[[A]] [[B]]" nunca é frase: vira fonte
-    let ns = texto as NSString
-    for m in cachoDeLinks.matches(in: texto, range: NSRange(location: 0, length: ns.length)).reversed() {
-        fontes += notasCitadas(ns.substring(with: m.range))
-        texto = (texto as NSString).replacingCharacters(in: m.range, with: "")
-    }
-    // link solto no fim da frase, logo depois de uma palavra comum ("... e Caio [[Marina Duarte]].") é fonte.
-    // Depois de conector ("com [[Otávio]].") é parte da frase e fica.
-    let conectores: Set<String> = ["com", "e", "pro", "pra", "para", "por", "o", "a", "os", "as", "do", "da", "dos", "das",
-                                   "no", "na", "nos", "nas", "de", "ao", "à", "pelo", "pela", "que", "é", "ou", "nem",
-                                   "não", "sem", "sobre", "entre", "até", "como", "quem", "seu", "sua", "um", "uma", "tipo"]
-    let ns2 = texto as NSString
-    for m in linkFonteNoFim.matches(in: texto, range: NSRange(location: 0, length: ns2.length)).reversed() {
-        let antes = ns2.substring(to: m.range.location)
-        let palavra = antes.split(whereSeparator: { $0 == " " || $0 == "\t" }).last.map { String($0).lowercased() } ?? ""
-        guard !palavra.isEmpty, !conectores.contains(palavra) else { continue }
-        fontes.append(ns2.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespaces))
-        texto = (texto as NSString).replacingCharacters(in: m.range, with: "")
-    }
-    texto = texto.replacingOccurrences(of: #"[ \t]+([.,;!?])"#, with: "$1", options: .regularExpression)
-    texto = texto.replacingOccurrences(of: #"[ \t]{2,}"#, with: " ", options: .regularExpression)
-    var vistas = Set<String>()
-    fontes = fontes.filter { vistas.insert($0.lowercased()).inserted }
-    return (texto.trimmingCharacters(in: .whitespacesAndNewlines), fontes)
-}
-
-/// Notas pros botões: primeiro as citadas no texto, depois as fontes.
-func notasDaResposta(_ bruto: String) -> [String] {
-    let r = limparResposta(bruto)
-    var vistas = Set<String>()
-    return (notasCitadas(r.texto) + r.fontes).filter { vistas.insert($0.lowercased()).inserted }
 }

@@ -1,6 +1,6 @@
 import Foundation
 
-enum ErroIA: LocalizedError {
+enum ErroIA: LocalizedError, Equatable {
     case semClaude(String)
     case falhou(String)
     case cancelado
@@ -16,14 +16,101 @@ enum ErroIA: LocalizedError {
     }
 }
 
-/// Chama o Claude Code já logado, em modo não interativo, com o MCP do cérebro só de leitura.
-/// Uma chamada por vez.
-final class IA {
-    static let shared = IA()
+/// Costura da IA. Em produção o claude CLI; nos testes um adaptador que repete um stream gravado.
+/// `aoTexto` recebe o texto acumulado enquanto chega e `aoFerramenta` o nome da ferramenta do cérebro em uso,
+/// os dois na thread principal.
+protocol ConsultaIA: AnyObject {
+    func rodar(_ prompt: String, aoTexto: @escaping (String) -> Void, aoFerramenta: @escaping (String) -> Void) async throws -> String
+    func cancelar()
+}
+
+extension ConsultaIA {
+    func rodar(_ prompt: String) async throws -> String {
+        try await rodar(prompt, aoTexto: { _ in }, aoFerramenta: { _ in })
+    }
+
+    /// Pede JSON e decodifica; se vier texto em volta, pega o primeiro objeto.
+    func json<T: Decodable>(_ tipo: T.Type, _ prompt: String, aoFerramenta: @escaping (String) -> Void = { _ in }) async throws -> T {
+        let r = try await rodar(prompt + "\n\nResponda só JSON, sem texto em volta, sem bloco de código.", aoTexto: { _ in }, aoFerramenta: aoFerramenta)
+        guard let obj = primeiroObjetoJSON(r), let data = obj.data(using: .utf8) else { throw ErroIA.semJSON(r) }
+        do { return try JSONDecoder().decode(T.self, from: data) } catch { throw ErroIA.semJSON(r) }
+    }
+}
+
+/// Um acontecimento no stream-json do claude.
+enum EventoStream: Equatable {
+    case texto(String)        // texto acumulado até aqui
+    case ferramenta(String)   // ferramenta do cérebro, sem o prefixo mcp__cerebro__
+}
+
+/// Lê o stream-json do `claude -p --output-format stream-json`, pedaço por pedaço.
+/// Puro: o mesmo leitor serve o processo de verdade e o replay dos testes.
+struct LeitorStream {
+    private var buffer = Data()
+    private(set) var texto = ""
+    private(set) var resultado: String?
+    private(set) var erroFinal: String?
+
+    /// Alimenta bytes como chegam do pipe; devolve os eventos das linhas completas.
+    mutating func alimentar(_ d: Data) -> [EventoStream] {
+        buffer.append(d)
+        var eventos: [EventoStream] = []
+        while let i = buffer.firstIndex(of: 0x0a) {
+            let linha = buffer.subdata(in: buffer.startIndex..<i)
+            buffer.removeSubrange(buffer.startIndex...i)
+            if let e = ler(linha: linha) { eventos.append(e) }
+        }
+        return eventos
+    }
+
+    mutating func ler(linha: Data) -> EventoStream? {
+        guard let obj = try? JSONSerialization.jsonObject(with: linha) as? [String: Any] else { return nil }
+        switch obj["type"] as? String {
+        case "stream_event":
+            guard let ev = obj["event"] as? [String: Any] else { return nil }
+            let tipo = ev["type"] as? String
+            if tipo == "content_block_delta",
+               let delta = ev["delta"] as? [String: Any], delta["type"] as? String == "text_delta",
+               let t = delta["text"] as? String {
+                texto += t
+                return .texto(texto)
+            }
+            if tipo == "content_block_start",
+               let b = ev["content_block"] as? [String: Any], b["type"] as? String == "tool_use",
+               let nome = b["name"] as? String {
+                // texto antes de uma ferramenta costuma ser "vou procurar", descarta
+                texto = ""
+                return .ferramenta(nome.replacingOccurrences(of: "mcp__cerebro__", with: ""))
+            }
+        case "result":
+            let r = (obj["result"] as? String) ?? texto
+            if (obj["is_error"] as? Bool) == true || (obj["subtype"] as? String) != "success" {
+                erroFinal = r.isEmpty ? "O Claude devolveu erro (\(obj["subtype"] as? String ?? "?"))." : r
+            } else {
+                resultado = r
+            }
+        default: break
+        }
+        return nil
+    }
+
+    /// Como termina uma chamada que não foi cancelada.
+    func desfecho(codigo: Int32, stderr: String) -> Result<String, ErroIA> {
+        if let resultado { return .success(resultado) }
+        if let erroFinal { return .failure(.falhou(erroFinal)) }
+        if !texto.isEmpty, codigo == 0 { return .success(texto) }
+        let err = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+        return .failure(.falhou(err.isEmpty ? "O claude saiu com código \(codigo)." : String(err.suffix(400))))
+    }
+}
+
+/// Adaptador de produção: o Claude Code já logado, em modo não interativo, com o MCP do cérebro só de leitura.
+/// Uma chamada por vez; começar outra cancela a anterior.
+final class ClaudeCLI: ConsultaIA {
+    static let shared = ClaudeCLI()
 
     private var processo: Process?
     private let fila = DispatchQueue(label: "pink.ia")
-    var ocupada: Bool { processo != nil }
 
     static let leitura = ["abertas", "buscar", "ler_nota", "quem", "ligadas"].map { "mcp__cerebro__\($0)" }
     static let escrita = ["registrar_fato", "nova_pendencia", "mudar_status"].map { "mcp__cerebro__\($0)" }
@@ -34,7 +121,7 @@ final class IA {
         Regras que valem sempre
         - Português do Brasil, curto e direto, como o Brenno fala. Sem travessão, sem dois-pontos, sem emoji, nada com cara de IA.
         - Só afirme o que está no cérebro.
-        - Links pra notas vão no próprio nome dentro da frase, com o nome exato do arquivo, tipo "[[Marina Duarte]] é do marketing" ou "a reunião com [[Otávio]]". Nunca ponha [[Nota]] solto no fim da frase como fonte.
+        \(Resposta.regraLinks)
         - Hoje é \(Hoje.diaDaSemana), \(Hoje.iso). Datas relativas viram AAAA-MM-DD.
         - Antes de citar pessoa ou unidade, use a ferramenta quem pra achar o nome exato. Unidades no formato "Torre A 505" ou "Bloco B 209".
         - Você só lê. Nunca grava nada no cérebro, quem grava é o Brenno depois de revisar.
@@ -48,14 +135,10 @@ final class IA {
         }
     }
 
-    /// Roda um prompt. `aoTexto` recebe o texto acumulado enquanto chega; `aoFerramenta` o nome da ferramenta do cérebro em uso.
-    func rodar(_ prompt: String,
-               extraSistema: String = "",
-               aoTexto: @escaping (String) -> Void = { _ in },
-               aoFerramenta: @escaping (String) -> Void = { _ in }) async throws -> String {
+    func rodar(_ prompt: String, aoTexto: @escaping (String) -> Void, aoFerramenta: @escaping (String) -> Void) async throws -> String {
         let claude = Prefs.shared.claude
         guard FileManager.default.isExecutableFile(atPath: Shell.resolver(claude)) else { throw ErroIA.semClaude(claude) }
-        if ocupada { cancelar() }
+        cancelar()
 
         let mcp: [String: Any] = ["mcpServers": ["cerebro": ["command": Shell.resolver(Prefs.shared.python),
                                                               "args": [Prefs.shared.cofre + "/_sistema/cerebro_mcp.py"]]]]
@@ -68,10 +151,10 @@ final class IA {
             "--output-format", "stream-json", "--verbose", "--include-partial-messages",
             "--tools", "",
             "--mcp-config", mcpJSON, "--strict-mcp-config",
-            "--allowedTools", IA.leitura.joined(separator: ","),
-            "--disallowedTools", IA.escrita.joined(separator: ","),
+            "--allowedTools", ClaudeCLI.leitura.joined(separator: ","),
+            "--disallowedTools", ClaudeCLI.escrita.joined(separator: ","),
             "--no-session-persistence",
-            "--append-system-prompt", IA.regras + (extraSistema.isEmpty ? "" : "\n" + extraSistema),
+            "--append-system-prompt", ClaudeCLI.regras,
         ]
         p.currentDirectoryURL = URL(fileURLWithPath: Prefs.shared.cofre)
         p.environment = Shell.ambiente
@@ -81,94 +164,35 @@ final class IA {
         p.standardError = erro
 
         return try await withCheckedThrowingContinuation { cont in
-            let estado = Leitor()
-            do {
-                try p.run()
-            } catch {
-                cont.resume(throwing: ErroIA.falhou(error.localizedDescription)); return
-            }
+            do { try p.run() } catch { cont.resume(throwing: ErroIA.falhou(error.localizedDescription)); return }
             fila.sync { processo = p }
-            DispatchQueue.global().async {
-                estado.stderr = erro.fileHandleForReading.readDataToEndOfFile()
-            }
+            let stderr = Caixa()
+            DispatchQueue.global().async { stderr.dados = erro.fileHandleForReading.readDataToEndOfFile() }
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 entrada.fileHandleForWriting.write(prompt.data(using: .utf8)!)
                 try? entrada.fileHandleForWriting.close()
+                var leitor = LeitorStream()
                 let h = saida.fileHandleForReading
                 while true {
                     let d = h.availableData
                     if d.isEmpty { break }
-                    for linha in estado.alimentar(d) { IA.tratar(linha, estado, aoTexto, aoFerramenta) }
+                    for e in leitor.alimentar(d) {
+                        switch e {
+                        case .texto(let t): DispatchQueue.main.async { aoTexto(t) }
+                        case .ferramenta(let f): DispatchQueue.main.async { aoFerramenta(f) }
+                        }
+                    }
                 }
                 p.waitUntilExit()
                 self?.fila.sync { if self?.processo === p { self?.processo = nil } }
                 if p.terminationReason == .uncaughtSignal { cont.resume(throwing: ErroIA.cancelado); return }
-                if let r = estado.resultado { cont.resume(returning: r); return }
-                if let e = estado.erroFinal { cont.resume(throwing: ErroIA.falhou(e)); return }
-                if !estado.texto.isEmpty, p.terminationStatus == 0 { cont.resume(returning: estado.texto); return }
-                let err = String(decoding: estado.stderr, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-                cont.resume(throwing: ErroIA.falhou(err.isEmpty ? "O claude saiu com código \(p.terminationStatus)." : String(err.suffix(400))))
+                cont.resume(with: leitor.desfecho(codigo: p.terminationStatus,
+                                                  stderr: String(decoding: stderr.dados, as: UTF8.self)).mapError { $0 as Error })
             }
         }
     }
 
-    private static func tratar(_ linha: Data, _ estado: Leitor, _ aoTexto: @escaping (String) -> Void, _ aoFerramenta: @escaping (String) -> Void) {
-        guard let obj = try? JSONSerialization.jsonObject(with: linha) as? [String: Any] else { return }
-        switch obj["type"] as? String {
-        case "stream_event":
-            guard let ev = obj["event"] as? [String: Any] else { return }
-            let tipo = ev["type"] as? String
-            if tipo == "content_block_delta",
-               let delta = ev["delta"] as? [String: Any], delta["type"] as? String == "text_delta",
-               let t = delta["text"] as? String {
-                estado.texto += t
-                let atual = estado.texto
-                DispatchQueue.main.async { aoTexto(atual) }
-            } else if tipo == "content_block_start",
-                      let b = ev["content_block"] as? [String: Any], b["type"] as? String == "tool_use",
-                      let nome = b["name"] as? String {
-                // texto antes de uma ferramenta costuma ser "vou procurar", descarta
-                estado.texto = ""
-                let curto = nome.replacingOccurrences(of: "mcp__cerebro__", with: "")
-                DispatchQueue.main.async { aoFerramenta(curto) }
-            }
-        case "result":
-            let r = (obj["result"] as? String) ?? estado.texto
-            if (obj["is_error"] as? Bool) == true || (obj["subtype"] as? String) != "success" {
-                estado.erroFinal = r.isEmpty ? "O Claude devolveu erro (\(obj["subtype"] as? String ?? "?"))." : r
-            } else {
-                estado.resultado = r
-            }
-        default: break
-        }
-    }
-
-    /// Pede JSON e decodifica; se vier texto em volta, pega o primeiro objeto.
-    func json<T: Decodable>(_ tipo: T.Type, _ prompt: String, aoFerramenta: @escaping (String) -> Void = { _ in }) async throws -> T {
-        let r = try await rodar(prompt + "\n\nResponda só JSON, sem texto em volta, sem bloco de código.", aoFerramenta: aoFerramenta)
-        guard let obj = primeiroObjetoJSON(r), let data = obj.data(using: .utf8) else { throw ErroIA.semJSON(r) }
-        do { return try JSONDecoder().decode(T.self, from: data) } catch { throw ErroIA.semJSON(r) }
-    }
-}
-
-private final class Leitor: @unchecked Sendable {
-    let lock = NSLock()
-    var buffer = Data()
-    var texto = ""
-    var resultado: String?
-    var erroFinal: String?
-    var stderr = Data()
-
-    func alimentar(_ d: Data) -> [Data] {
-        lock.lock(); defer { lock.unlock() }
-        buffer.append(d)
-        var linhas: [Data] = []
-        while let i = buffer.firstIndex(of: 0x0a) {
-            linhas.append(buffer.subdata(in: buffer.startIndex..<i))
-            buffer.removeSubrange(buffer.startIndex...i)
-        }
-        return linhas
-    }
+    private final class Caixa: @unchecked Sendable { var dados = Data() }
 }
 
 /// Extrai o primeiro objeto JSON balanceado de um texto.
