@@ -57,5 +57,8 @@ pkill -x Pink 2>/dev/null && sleep 0.5 || true
 rm -rf "$DEST"
 cp -R "$APP" "$DEST"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$DEST" >/dev/null 2>&1 || true
+# não deixa cópia do app na pasta do projeto: o Spotlight e o Launchpad mostravam dois Pink
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$APP" >/dev/null 2>&1 || true
+rm -rf "$APP"
 echo "Instalado em $DEST"
 if [[ "${1:-}" != "--sem-abrir" ]]; then open "$DEST"; fi
