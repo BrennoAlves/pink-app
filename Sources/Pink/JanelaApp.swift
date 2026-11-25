@@ -44,10 +44,9 @@ final class JanelaApp: NSObject, ObservableObject, NSWindowDelegate {
         if let p { pessoa = p }
         if janela == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 720),
-                             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                             styleMask: [.titled, .closable, .miniaturizable, .resizable],
                              backing: .buffered, defer: false)
             w.title = "Pink"
-            w.titlebarAppearsTransparent = true
             w.isReleasedWhenClosed = false
             w.minSize = NSSize(width: 760, height: 520)
             w.contentView = NSHostingView(rootView: AppRaiz())
@@ -136,7 +135,7 @@ struct Cartao<C: View>: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 if !icone.isEmpty { Image(systemName: icone).foregroundStyle(Tema.rosa) }
-                Text(titulo.uppercased()).font(.system(size: 11, weight: .semibold)).tracking(0.6).foregroundStyle(.secondary)
+                Text(titulo).font(.system(size: 13, weight: .semibold, design: .rounded))
             }
             conteudo
         }

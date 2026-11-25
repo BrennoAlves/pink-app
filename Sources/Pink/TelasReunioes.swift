@@ -9,13 +9,16 @@ struct ReunioesVista: View {
     @State private var busca = ""
     @State private var filtro = "Todas"
     @State private var lixeira = false
+    @Environment(\.colorScheme) var esquema
+
+    static let filtros = ["Todas", "Reuniões", "Notas de voz", "Esperando você"]
 
     var filtradas: [Gravacao] {
         r.lista.filter { g in
             switch filtro {
             case "Reuniões": if !g.ehReuniao { return false }
             case "Notas de voz": if g.ehReuniao { return false }
-            case "Esperando": if g.situacao != .esperando && g.situacao != .erro { return false }
+            case "Esperando você": if g.situacao != .esperando && g.situacao != .erro { return false }
             default: break
             }
             guard !busca.isEmpty else { return true }
@@ -26,55 +29,91 @@ struct ReunioesVista: View {
     }
 
     var body: some View {
-        HSplitView {
-            VStack(alignment: .leading, spacing: 8) {
-                TextField("Procurar (pessoa, unidade, assunto)", text: $busca).textFieldStyle(.roundedBorder)
-                Picker("", selection: $filtro) {
-                    ForEach(["Todas", "Reuniões", "Notas de voz", "Esperando"], id: \.self) { Text($0) }
-                }
-                .pickerStyle(.segmented).labelsHidden()
-                List(selection: $j.gravacao) {
-                    ForEach(filtradas) { g in
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 6) {
-                                Image(systemName: g.ehReuniao ? "person.3" : "mic").foregroundStyle(.secondary)
-                                Text(g.nomeVisivel).font(.system(size: 13, weight: .medium)).lineLimit(1)
-                            }
-                            HStack(spacing: 6) {
-                                Text(Hoje.formatar(g.criada, "dd/MM HH:mm")).font(.system(size: 11)).foregroundStyle(.secondary)
-                                if g.duracao > 0 { Text(tempoTexto(g.duracao)).font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary) }
-                                Chip(texto: r.processando.contains(g.base) ? "processando" : g.situacao.nome, cor: g.situacao.cor)
-                            }
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 10) {
+                TextField("Procurar pessoa, unidade ou assunto", text: $busca)
+                    .textFieldStyle(.roundedBorder)
+                FlowLayout(espaco: 6) {
+                    ForEach(Self.filtros, id: \.self) { f in
+                        Button { filtro = f } label: {
+                            Text(f).font(.system(size: 11.5, weight: .medium))
+                                .padding(.horizontal, 9).padding(.vertical, 4)
+                                .background(Capsule().fill(filtro == f ? Tema.rosa : Tema.sutil(esquema)))
+                                .foregroundStyle(filtro == f ? Color.white : Color.primary)
                         }
-                        .padding(.vertical, 2)
-                        .tag(g.base)
+                        .buttonStyle(Apertar())
                     }
                 }
-                .listStyle(.inset)
-                DisclosureGroup("Lixeira (some em 30 dias)", isExpanded: $lixeira) {
-                    ForEach(Lixeira.itens(), id: \.self) { b in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(filtradas) { g in linha(g) }
+                        if filtradas.isEmpty {
+                            Text(busca.isEmpty ? "Nada aqui ainda. Grave uma reunião pela lateral." : "Nada com \"\(busca)\".")
+                                .font(.system(size: 12)).foregroundStyle(.secondary).padding(.top, 8)
+                        }
+                    }
+                    .animation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .easeOut(duration: 0.25), value: filtradas.map(\.base))
+                }
+                DisclosureGroup("Lixeira", isExpanded: $lixeira) {
+                    let itens = Lixeira.itens()
+                    if itens.isEmpty { Text("Vazia.").font(.system(size: 11)).foregroundStyle(.secondary) }
+                    ForEach(itens, id: \.self) { b in
                         HStack { Text(b).font(.system(size: 11)).lineLimit(1); Spacer(); Button("Restaurar") { r.restaurar(b) }.controlSize(.small) }
                     }
+                    Text("Some de vez em 30 dias.").font(.system(size: 10.5)).foregroundStyle(.secondary)
                 }
                 .font(.system(size: 12))
             }
-            .padding(12)
-            .frame(minWidth: 260, idealWidth: 300, maxWidth: 380)
+            .padding(14)
+            .frame(width: 310)
+
+            Divider()
 
             Group {
                 if let b = j.gravacao, let g = r.gravacao(b) {
                     PosReuniaoVista(g: g).id(g.base)
                 } else {
-                    VStack(spacing: 8) {
-                        Text("Escolha uma gravação").font(.system(size: 15, weight: .medium))
-                        Text("Ou grave uma agora pelo botão na lateral.").font(.system(size: 12)).foregroundStyle(.secondary)
+                    VStack(spacing: 10) {
+                        PinkDesenho(fase: .parado).frame(width: 90, height: 80)
+                        Text("Escolha uma gravação na lista").font(.system(size: 15, weight: .semibold, design: .rounded))
+                        Button { GravadorJanela.shared.comecar(tipo: .reuniao) } label: { Label("Gravar uma reunião agora", systemImage: "record.circle") }
+                            .buttonStyle(.borderedProminent).tint(Tema.rosa)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .onAppear { r.recarregar() }
+    }
+
+    func linha(_ g: Gravacao) -> some View {
+        let sel = j.gravacao == g.base
+        let processando = r.processando.contains(g.base)
+        return Button { j.gravacao = g.base } label: {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: g.ehReuniao ? "person.2.wave.2" : "mic")
+                    .font(.system(size: 13)).foregroundStyle(sel ? Tema.rosa : .secondary).frame(width: 18).padding(.top, 2)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(g.nomeVisivel).font(.system(size: 13, weight: .semibold)).lineLimit(2).multilineTextAlignment(.leading)
+                    HStack(spacing: 8) {
+                        Text(Hoje.formatar(g.criada, "dd/MM HH:mm")).monospacedDigit()
+                        if g.duracao > 0 { Text(tempoTexto(g.duracao)).monospacedDigit() }
+                    }
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    Chip(texto: processando ? (g.situacao == .transcrevendo ? "transcrevendo" : "montando a ata") : g.situacao.nome,
+                         cor: processando ? .orange : g.situacao.cor)
+                        .contentTransition(.opacity)
+                        .animation(.easeOut(duration: 0.2), value: g.situacao)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(sel ? Tema.rosa.opacity(0.14) : Color.clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .transition(.opacity.combined(with: .move(edge: .top)))
     }
 }
 
@@ -101,11 +140,14 @@ struct PosReuniaoVista: View {
                 cabecalho
                 acoes
                 if g.temAudio { tocadorVista }
-                if let rev = r.revisao(g) { revisao(rev) }
+                if let rev = r.revisao(g) {
+                    revisao(rev).transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
+                }
                 if g.temTranscricao && g.situacao != .transcrevendo { perguntas }
                 if g.temTranscricao { transcricao }
             }
             .padding(22)
+            .animation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .easeOut(duration: 0.25), value: g.situacao)
         }
         .onAppear { titulo = g.titulo; if g.temAudio { tocador.carregar(g.audio) } }
     }
@@ -113,58 +155,109 @@ struct PosReuniaoVista: View {
     // MARK: partes
 
     var cabecalho: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            TextField(g.ehReuniao ? "Título da reunião" : "Título da nota", text: $titulo)
+        VStack(alignment: .leading, spacing: 10) {
+            TextField(g.ehReuniao ? "Dê um nome pra essa reunião" : "Dê um nome pra essa nota", text: $titulo)
                 .textFieldStyle(.plain)
-                .font(.system(size: 22, weight: .bold, design: .rounded))
+                .font(.system(size: 24, weight: .bold, design: .rounded))
                 .onSubmit { r.renomear(g, titulo) }
-            HStack(spacing: 8) {
-                Text(Hoje.formatar(g.criada, "EEEE, dd/MM/yyyy 'às' HH:mm")).font(.system(size: 12)).foregroundStyle(.secondary)
-                if g.duracao > 0 { Text("· \(tempoTexto(g.duracao))").font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary) }
-                Chip(texto: processando ? "processando" : g.situacao.nome, cor: g.situacao.cor)
+            HStack(spacing: 14) {
+                Label(Hoje.formatar(g.criada, "EEEE, d 'de' MMMM, HH:mm"), systemImage: "calendar")
+                if g.duracao > 0 { Label(tempoTexto(g.duracao), systemImage: "clock").monospacedDigit() }
+                if !g.marcas.isEmpty { Label("\(g.marcas.count) momentos marcados", systemImage: "pin") }
+            }
+            .font(.system(size: 12)).foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                Chip(texto: processando ? "processando" : g.situacao.nome, cor: processando ? .orange : g.situacao.cor)
+                    .contentTransition(.opacity).animation(.easeOut(duration: 0.2), value: g.situacao)
                 if g.ehReuniao {
-                    Picker("", selection: Binding(get: { g.modelo }, set: { r.mudarModelo(g, $0) })) {
+                    Picker("Tipo de reunião", selection: Binding(get: { g.modelo }, set: { r.mudarModelo(g, $0) })) {
                         ForEach(ModeloReuniao.allCases) { Text($0.rawValue).tag($0.rawValue) }
                     }
-                    .labelsHidden().frame(width: 210).controlSize(.small)
+                    .frame(width: 280).controlSize(.small)
+                    .help("Muda o que a ata procura. Vale na próxima vez que montar.")
                 }
+                Spacer()
+                maisAcoes
             }
             if let e = g.erro, g.situacao == .erro {
-                Text(e).font(.system(size: 12)).foregroundStyle(.red)
+                Label(e, systemImage: "exclamationmark.triangle.fill").font(.system(size: 12)).foregroundStyle(.red)
             }
             if let a = g.ata {
-                Button("Abrir a ata no Obsidian") { NSWorkspace.shared.open(URL(fileURLWithPath: a)) }.buttonStyle(.link)
+                Button { NSWorkspace.shared.open(URL(fileURLWithPath: a)) } label: { Label("Abrir a ata no Obsidian", systemImage: "arrow.up.forward.square") }
+                    .buttonStyle(.link)
             }
         }
     }
 
-    var acoes: some View {
-        HStack(spacing: 8) {
-            if processando {
-                ProgressView().controlSize(.small)
-                Text(g.situacao == .transcrevendo ? "Transcrevendo..." : "Montando...").font(.system(size: 12)).foregroundStyle(.secondary)
-            } else {
-                switch g.situacao {
-                case .gravada:
-                    BotaoPink(titulo: g.ehReuniao ? "Montar a ata" : "Separar os itens", primario: true) { r.processar(g.base) }
-                    if !g.ehReuniao { BotaoPink(titulo: "É uma reunião") { var n = g; n.tipo = "reuniao"; n.salvar(); r.recarregar(); r.processar(g.base) } }
-                case .erro:
-                    BotaoPink(titulo: "Tentar de novo", primario: true) { r.processar(g.base) }
-                case .esperando, .salva:
-                    BotaoPink(titulo: confirmar == "refazer" ? "Refazer apaga as suas edições. Confirmar?" : "Refazer a ata") {
-                        if confirmar == "refazer" { confirmar = ""; r.processar(g.base) } else { confirmar = "refazer" }
-                    }
-                default: EmptyView()
-                }
-                if g.temAudio && g.temTranscricao {
-                    BotaoPink(titulo: "Transcrever de novo") { r.processar(g.base, retranscrever: true) }
-                }
+    /// O que é raro e destrutivo fica guardado num menu, com confirmação.
+    var maisAcoes: some View {
+        Menu {
+            if g.temAudio && g.temTranscricao && !processando {
+                Button("Transcrever de novo") { r.processar(g.base, retranscrever: true) }
             }
-            Spacer()
-            BotaoPink(titulo: confirmar == "lixo" ? "Clique de novo pra mandar pra lixeira" : "Lixeira") {
-                if confirmar == "lixo" { confirmar = ""; r.descartar(g); JanelaApp.shared.gravacao = nil } else { confirmar = "lixo" }
+            if (g.situacao == .esperando || g.situacao == .salva) && !processando {
+                Button("Refazer a ata") { confirmar = "refazer" }
+            }
+            Divider()
+            Button("Mandar pra lixeira", role: .destructive) { confirmar = "lixo" }
+        } label: { Image(systemName: "ellipsis.circle") }
+        .menuStyle(.borderlessButton).fixedSize()
+        .confirmationDialog(confirmar == "lixo" ? "Mandar essa gravação pra lixeira?" : "Refazer a ata?",
+                            isPresented: Binding(get: { !confirmar.isEmpty }, set: { if !$0 { confirmar = "" } })) {
+            if confirmar == "lixo" {
+                Button("Mandar pra lixeira", role: .destructive) { r.descartar(g); JanelaApp.shared.gravacao = nil }
+            } else {
+                Button("Refazer") { r.processar(g.base) }
+            }
+            Button("Cancelar", role: .cancel) {}
+        } message: {
+            Text(confirmar == "lixo" ? "O áudio e a transcrição ficam na lixeira por 30 dias." : "A ata nova substitui a atual e as suas edições se perdem.")
+        }
+    }
+
+    @ViewBuilder var acoes: some View {
+        if processando {
+            processandoVista
+        } else {
+            switch g.situacao {
+            case .gravada:
+                HStack(spacing: 8) {
+                    BotaoPink(titulo: g.ehReuniao ? "Montar a ata" : "Separar os itens", primario: true) { r.processar(g.base) }
+                    if !g.ehReuniao { BotaoPink(titulo: "Tratar como reunião") { var n = g; n.tipo = "reuniao"; n.salvar(); r.recarregar(); r.processar(g.base) } }
+                }
+            case .erro:
+                BotaoPink(titulo: "Tentar de novo", primario: true) { r.processar(g.base) }
+            default:
+                EmptyView()
             }
         }
+    }
+
+    /// Transcrevendo ou montando: o Pink trabalhando, a barra de verdade e quanto falta.
+    var processandoVista: some View {
+        HStack(spacing: 14) {
+            PinkDesenho(fase: g.situacao == .transcrevendo ? .transcrevendo : .ata).frame(width: 64, height: 58)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(g.situacao == .transcrevendo ? "Transcrevendo \(g.duracao > 0 ? tempoTexto(g.duracao) + " de áudio" : "o áudio")" : "Montando a ata")
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                TimelineView(.periodic(from: .now, by: 2)) { _ in
+                    let p = g.situacao == .transcrevendo ? g.progresso : nil
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let p {
+                            ProgressView(value: p).tint(Tema.rosa).animation(.linear(duration: 1.8), value: p)
+                            Text("\(Int(p * 100))%" + (g.duracao > 0 ? ", faltam uns \(max(1, Int((1 - p) * g.duracao * 0.35 / 60))) min" : ""))
+                                .font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary)
+                        } else {
+                            ProgressView().progressViewStyle(.linear).tint(Tema.rosa)
+                        }
+                    }
+                }
+                Text("Pode fechar essa janela. Eu aviso quando ficar pronto.").font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Tema.rosa.opacity(0.08)))
     }
 
     var tocadorVista: some View {

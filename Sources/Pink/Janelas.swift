@@ -238,6 +238,11 @@ struct MascoteVista: View {
         }
         .frame(maxWidth: 260)
         .animation(.easeInOut(duration: 0.2), value: texto)
+        // recado novo cresce do mascote (de baixo), sem pular na tela
+        .scaleEffect(c.recado == nil || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 1 : 1, anchor: .bottom)
+        .id(c.recado?.id)
+        .transition(.scale(scale: 0.95, anchor: .bottom).combined(with: .opacity))
+        .animation(.easeOut(duration: 0.2), value: c.recado?.id)
     }
 }
 

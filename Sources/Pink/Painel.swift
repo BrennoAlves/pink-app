@@ -340,7 +340,17 @@ struct BotaoPink: View {
                 .padding(.horizontal, 11).padding(.vertical, 5)
                 .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(primario ? Tema.rosa : Tema.sutil(esquema)))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(Apertar())
+    }
+}
+
+/// Resposta ao clique: afunda 3% e volta (160 ms). Sem movimento se o Mac pede menos movimento.
+struct Apertar: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0.97 : 1)
+            .opacity(configuration.isPressed ? 0.85 : 1)
+            .animation(.easeOut(duration: 0.16), value: configuration.isPressed)
     }
 }
 

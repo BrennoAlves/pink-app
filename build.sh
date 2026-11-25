@@ -58,6 +58,10 @@ if [[ -d "$AUDIOS" ]] && find "$AUDIOS" -maxdepth 1 -name "*.m4a" -mmin -1 -size
     echo "O Pink está gravando agora (tem áudio sendo escrito em $AUDIOS). Pare a gravação e rode de novo." >&2
     exit 3
 fi
+if [[ -d "$AUDIOS" ]] && grep -l -E '"situacao" : "(transcrevendo|montando)"' "$AUDIOS"/*.json >/dev/null 2>&1 && pgrep -x Pink >/dev/null; then
+    echo "O Pink está transcrevendo ou montando uma ata. Espere terminar (aparece em Reuniões) e rode de novo." >&2
+    exit 3
+fi
 pkill -x Pink 2>/dev/null && sleep 0.5 || true
 rm -rf "$DEST"
 cp -R "$APP" "$DEST"

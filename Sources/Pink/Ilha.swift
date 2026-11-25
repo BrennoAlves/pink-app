@@ -270,29 +270,66 @@ struct IlhaVista: View {
         }
     }
 
+    /// Aberta (clique): o que importa agora. Gravando, o controle completo; parado, o resumo do dia.
     var expandido: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(textoBonito(estado.resultadoCurto.isEmpty ? estado.fala : estado.resultadoCurto))
-                .font(.system(size: 12.5))
-                .foregroundStyle(.white.opacity(0.9))
-                .lineLimit(5)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            HStack {
-                Spacer()
-                Button {
-                    Ilha.shared.expandida = false
-                    Painel.shared.mostrar()
-                } label: {
-                    Text("abrir no Pink").font(.system(size: 12, weight: .semibold)).foregroundStyle(.black)
-                        .padding(.horizontal, 12).padding(.vertical, 5)
-                        .background(Capsule().fill(Color.white))
+            if gravador.gravando { painelGravando } else { painelDia }
+            HStack(spacing: 8) {
+                botaoIlha("Abrir o Pink") { Ilha.shared.expandida = false; JanelaApp.shared.mostrar() }
+                if !gravador.gravando {
+                    botaoIlha("Gravar", claro: false) { Ilha.shared.expandida = false; GravadorJanela.shared.comecar(tipo: .reuniao) }
                 }
-                .buttonStyle(.plain)
+                botaoIlha("Barra \(Prefs.shared.atalhoBarra.texto)", claro: false) { Ilha.shared.expandida = false; Painel.shared.mostrar() }
+                Spacer()
             }
         }
         .padding(.horizontal, 18)
-        .padding(.top, 6)
+        .padding(.top, 8)
         .padding(.bottom, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    var painelGravando: some View {
+        HStack(alignment: .center, spacing: 14) {
+            RelogioGravacao().foregroundStyle(.white)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(gravador.pausado ? "Pausado" : "Gravando \(GravadorJanela.shared.tipo.nome.lowercased())")
+                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+                Text(gravador.marcas.isEmpty ? "⌘M no gravador marca um momento" : "\(gravador.marcas.count) momentos marcados")
+                    .font(.system(size: 11)).foregroundStyle(.white.opacity(0.65))
+            }
+            Spacer()
+            botaoIlha(gravador.pausado ? "Retomar" : "Pausar", claro: false) { gravador.alternarPausa() }
+            botaoIlha("Marcar", claro: false) { GravadorJanela.shared.marcar() }
+            botaoIlha("Parar") { GravadorJanela.shared.alternar() }
+        }
+    }
+
+    /// Uma linha por coisa que pede atenção; nada vazio.
+    var painelDia: some View {
+        let r = Reunioes.shared
+        let linhas: [(String, String)] = {
+            var l: [(String, String)] = []
+            if !estado.resultadoCurto.isEmpty && estado.fase != .parado { l.append(("sparkles", semLinks(estado.resultadoCurto))) }
+            if let g = r.lista.first(where: { r.processando.contains($0.base) }) {
+                let p = g.progresso.map { " \(Int($0 * 100))%" } ?? ""
+                l.append(("waveform", "\(g.situacao == .transcrevendo ? "Transcrevendo" : "Montando a ata de") \(g.nomeVisivel)\(p)"))
+            }
+            if !r.esperando.isEmpty { l.append(("tray", "\(r.esperando.count) esperando sua revisão")) }
+            if !estado.cobrarHoje.isEmpty { l.append(("exclamationmark.bubble", "\(estado.cobrarHoje.count) pra cobrar hoje: \(estado.cobrarHoje[0].titulo)")) }
+            if let a = Radar.shared.aniversarios.first { l.append(("gift", "Aniversário de \(a.nome), \(a.quando)")) }
+            if let f = Radar.shared.futebol { l.append(("sportscourt", f.ultimo)) }
+            if l.isEmpty { l.append(("checkmark.circle", "Tudo em dia. Nada pedindo atenção agora.")) }
+            return l
+        }()
+        return VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(linhas.prefix(4).enumerated()), id: \.offset) { _, x in
+                HStack(spacing: 8) {
+                    Image(systemName: x.0).font(.system(size: 11)).foregroundStyle(Tema.rosa).frame(width: 16)
+                    Text(x.1).font(.system(size: 12)).foregroundStyle(.white.opacity(0.9)).lineLimit(1)
+                }
+            }
+        }
     }
 }
 

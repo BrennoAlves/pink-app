@@ -225,6 +225,12 @@ struct Gravacao: Codable, Identifiable, Equatable {
 
     /// Trechos com tempo (o transcrever.py grava <base>.trechos.json).
     func lerTrechos() -> [Trecho] { Armazem.ler([Trecho].self, trechos) ?? [] }
+
+    /// Fração já transcrita (o transcrever.py escreve <base>.progresso enquanto roda).
+    var progresso: Double? {
+        guard let t = try? String(contentsOf: Gravacao.pasta.appendingPathComponent("\(base).progresso"), encoding: .utf8) else { return nil }
+        return Double(t.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
 }
 
 struct Trecho: Codable, Equatable, Identifiable {
