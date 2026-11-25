@@ -224,12 +224,13 @@ final class DetectorChamada: ObservableObject {
 
 enum Transcricao {
     enum Erro: LocalizedError {
-        case semFFmpeg, semWhisper(String), falhou(String)
+        case semFFmpeg, semWhisper(String), falhou(String), pausada
         var errorDescription: String? {
             switch self {
             case .semFFmpeg: return "Falta o ffmpeg. Rode no Terminal brew install ffmpeg"
             case .semWhisper(let cmd): return "Falta o faster-whisper. Rode no Terminal \(cmd)"
             case .falhou(let m): return m
+            case .pausada: return "Transcrição pausada. Continua de onde parou."
             }
         }
     }
@@ -241,14 +242,22 @@ enum Transcricao {
         var visto = Set<String>()
         candidatos = candidatos.filter { visto.insert(Shell.resolver($0)).inserted }
         for py in candidatos where FileManager.default.isExecutableFile(atPath: Shell.resolver(py)) {
-            let s = await Shell.rodar(py, [script, audio.path], cwd: Prefs.shared.cofre,
-                                      env: ["WHISPER_MODELO": Prefs.shared.whisper, "WHISPER_DICAS": Prefs.shared.dicionario])
-            switch s.codigo {
-            case 0: return s.out.trimmingCharacters(in: .whitespacesAndNewlines)
-            case 3: throw Erro.semFFmpeg
-            case 4: continue
-            default: throw Erro.falhou(String(s.tudo.suffix(300)))
+            var env = ["WHISPER_MODELO": Prefs.shared.whisper, "WHISPER_DICAS": Prefs.shared.dicionario]
+            var semWhisper = false
+            // 6 = um bloco travou: tenta de novo no modo estrito, a partir desse bloco (os prontos ficam)
+            tentativas: for tentativa in 0..<3 {
+                let s = await Shell.rodar(py, [script, audio.path], cwd: Prefs.shared.cofre, env: env)
+                switch s.codigo {
+                case 0: return s.out.trimmingCharacters(in: .whitespacesAndNewlines)
+                case 3: throw Erro.semFFmpeg
+                case 4: semWhisper = true; break tentativas
+                case 5: throw Erro.pausada
+                case 6 where tentativa < 2: env["WHISPER_ESTRITO"] = "1"
+                default: throw Erro.falhou(String(s.tudo.suffix(300)))
+                }
             }
+            if semWhisper { continue }
+            throw Erro.falhou("A transcrição travou três vezes no mesmo trecho. Os trechos prontos ficaram guardados; tente de novo.")
         }
         throw Erro.semWhisper("python3 -m pip install --user faster-whisper")
     }

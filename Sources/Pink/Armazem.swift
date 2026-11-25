@@ -139,13 +139,14 @@ struct Marca: Codable, Equatable, Identifiable {
 }
 
 enum SituacaoGravacao: String, Codable {
-    case gravando, gravada, transcrevendo, montando, esperando, salva, erro
+    case gravando, gravada, transcrevendo, pausada, montando, esperando, salva, erro
 
     var nome: String {
         switch self {
         case .gravando: return "gravando"
         case .gravada: return "só o áudio"
         case .transcrevendo: return "transcrevendo"
+        case .pausada: return "transcrição pausada"
         case .montando: return "montando a ata"
         case .esperando: return "ata esperando você"
         case .salva: return "ata salva"
@@ -226,10 +227,39 @@ struct Gravacao: Codable, Identifiable, Equatable {
     /// Trechos com tempo (o transcrever.py grava <base>.trechos.json).
     func lerTrechos() -> [Trecho] { Armazem.ler([Trecho].self, trechos) ?? [] }
 
-    /// Fração já transcrita (o transcrever.py escreve <base>.progresso enquanto roda).
-    var progresso: Double? {
-        guard let t = try? String(contentsOf: Gravacao.pasta.appendingPathComponent("\(base).progresso"), encoding: .utf8) else { return nil }
-        return Double(t.trimmingCharacters(in: .whitespacesAndNewlines))
+    /// Andamento da transcrição (o transcrever.py escreve <base>.progresso enquanto roda e quando pausa).
+    var andamento: Andamento? {
+        guard let d = try? Data(contentsOf: Gravacao.pasta.appendingPathComponent("\(base).progresso")) else { return nil }
+        if let a = try? JSONDecoder().decode(Andamento.self, from: d) { return a }
+        return Double(String(decoding: d, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)).map { Andamento(fracao: $0) }
+    }
+    var progresso: Double? { andamento?.fracao }
+
+    /// Pasta onde a transcrição guarda os blocos prontos (é ela que permite retomar).
+    var trabalho: URL { Gravacao.pasta.appendingPathComponent(".trabalho/\(base)") }
+}
+
+/// O que o transcrever.py conta enquanto trabalha.
+struct Andamento: Codable, Equatable {
+    var fracao: Double
+    var bloco: Int?
+    var blocos: Int?
+    var feitos: Int?
+    var velocidade: Double?
+    var faltaSeg: Double?
+
+    enum CodingKeys: String, CodingKey { case fracao, bloco, blocos, feitos, velocidade, faltaSeg = "falta_seg" }
+
+    init(fracao: Double, bloco: Int? = nil, blocos: Int? = nil, feitos: Int? = nil, velocidade: Double? = nil, faltaSeg: Double? = nil) {
+        self.fracao = fracao; self.bloco = bloco; self.blocos = blocos; self.feitos = feitos; self.velocidade = velocidade; self.faltaSeg = faltaSeg
+    }
+
+    /// "37%, parte 9 de 23, faltam uns 14 min"
+    var texto: String {
+        var p = ["\(Int(fracao * 100))%"]
+        if let b = bloco, let t = blocos, t > 1 { p.append("parte \(b) de \(t)") }
+        if let f = faltaSeg { p.append(f < 90 ? "falta menos de 2 min" : "faltam uns \(Int(f / 60)) min") }
+        return p.joined(separator: ", ")
     }
 }
 

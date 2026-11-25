@@ -312,7 +312,7 @@ struct IlhaVista: View {
             var l: [(String, String)] = []
             if !estado.resultadoCurto.isEmpty && estado.fase != .parado { l.append(("sparkles", semLinks(estado.resultadoCurto))) }
             if let g = r.lista.first(where: { r.processando.contains($0.base) }) {
-                let p = g.progresso.map { " \(Int($0 * 100))%" } ?? ""
+                let p = g.andamento.map { ", \($0.texto)" } ?? ""
                 l.append(("waveform", "\(g.situacao == .transcrevendo ? "Transcrevendo" : "Montando a ata de") \(g.nomeVisivel)\(p)"))
             }
             if !r.esperando.isEmpty { l.append(("tray", "\(r.esperando.count) esperando sua revisão")) }

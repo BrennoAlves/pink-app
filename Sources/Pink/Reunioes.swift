@@ -28,13 +28,22 @@ final class Reunioes: ObservableObject {
         self.cerebro = cerebro
     }
 
-    func recarregar() {
-        var l = Gravacao.todas()
-        // o que estava processando quando o Pink fechou volta pra fila
-        for i in l.indices where l[i].situacao.ativa && !processando.contains(l[i].base) {
-            l[i].situacao = l[i].temTranscricao ? .gravada : .gravada
-        }
+    /// `retomar`: ao abrir o Pink, o que estava transcrevendo ou montando quando ele fechou continua sozinho,
+    /// de onde parou (os blocos prontos da transcrição ficam guardados).
+    func recarregar(retomar: Bool = false) {
+        let l = Gravacao.todas()
         lista = l
+        guard retomar else { return }
+        for g in l where g.situacao.ativa && !processando.contains(g.base) {
+            processar(g.base)
+        }
+    }
+
+    /// Pausa a transcrição no fim do bloco atual. Continuar retoma dali.
+    func pausar(_ g: Gravacao) {
+        try? FileManager.default.createDirectory(at: g.trabalho, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: g.trabalho.appendingPathComponent("pausar").path, contents: nil)
+        Estado.shared.falar("Pauso no fim desse pedaço. Depois continuo de onde parei.")
     }
 
     func gravacao(_ base: String) -> Gravacao? { lista.first { $0.base == base } }
@@ -113,6 +122,10 @@ final class Reunioes: ObservableObject {
                 abertas[base] = r
                 Estado.shared.entrar(.sucesso, resultado: "Pronto pra revisar.", frase: g.ehReuniao ? "Ata pronta. Nada gravado ainda." : "Pronto pra revisar. Nada gravado ainda.")
                 aoFicarPronta(g)
+            } catch Transcricao.Erro.pausada {
+                g.situacao = .pausada
+                guardar(g)
+                Estado.shared.entrar(.parado)
             } catch {
                 g.situacao = .erro
                 g.erro = error.localizedDescription

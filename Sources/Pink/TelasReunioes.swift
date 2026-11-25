@@ -227,6 +227,11 @@ struct PosReuniaoVista: View {
                 }
             case .erro:
                 BotaoPink(titulo: "Tentar de novo", primario: true) { r.processar(g.base) }
+            case .pausada:
+                HStack(spacing: 10) {
+                    BotaoPink(titulo: "Continuar a transcrição", primario: true) { r.processar(g.base) }
+                    if let a = g.andamento { Text(a.texto).font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary) }
+                }
             default:
                 EmptyView()
             }
@@ -241,18 +246,22 @@ struct PosReuniaoVista: View {
                 Text(g.situacao == .transcrevendo ? "Transcrevendo \(g.duracao > 0 ? tempoTexto(g.duracao) + " de áudio" : "o áudio")" : "Montando a ata")
                     .font(.system(size: 14, weight: .semibold, design: .rounded))
                 TimelineView(.periodic(from: .now, by: 2)) { _ in
-                    let p = g.situacao == .transcrevendo ? g.progresso : nil
+                    let a = g.situacao == .transcrevendo ? g.andamento : nil
                     VStack(alignment: .leading, spacing: 4) {
-                        if let p {
-                            ProgressView(value: p).tint(Tema.rosa).animation(.linear(duration: 1.8), value: p)
-                            Text("\(Int(p * 100))%" + (g.duracao > 0 ? ", faltam uns \(max(1, Int((1 - p) * g.duracao * 0.35 / 60))) min" : ""))
-                                .font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary)
+                        if let a {
+                            ProgressView(value: a.fracao).tint(Tema.rosa).animation(.linear(duration: 1.8), value: a.fracao)
+                            Text(a.texto).font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary)
                         } else {
                             ProgressView().progressViewStyle(.linear).tint(Tema.rosa)
+                            Text(g.situacao == .transcrevendo ? "Preparando o áudio..." : "Lendo a transcrição e o cérebro...")
+                                .font(.system(size: 11)).foregroundStyle(.secondary)
                         }
                     }
                 }
-                Text("Pode fechar essa janela. Eu aviso quando ficar pronto.").font(.system(size: 11)).foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    Text("Pode fechar o Pink. Se fechar, eu continuo de onde parei quando ele abrir.").font(.system(size: 11)).foregroundStyle(.secondary)
+                    if g.situacao == .transcrevendo { Button("Pausar") { r.pausar(g) }.controlSize(.small) }
+                }
             }
         }
         .padding(14)

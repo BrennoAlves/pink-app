@@ -18,7 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // nada se perde: revisões e gravações voltam do disco
         PainelModelo.shared.restaurarRevisoes()
         Lixeira.esvaziarVelhos()
-        Reunioes.shared.recarregar()
+        Reunioes.shared.recarregar(retomar: true)
         Companheiro.shared.ligar()
         Mascote.shared.atualizar()
 

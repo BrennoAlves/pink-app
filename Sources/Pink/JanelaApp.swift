@@ -163,7 +163,7 @@ extension SituacaoGravacao {
         case .esperando: return Tema.rosa
         case .erro: return .red
         case .salva: return .green
-        case .transcrevendo, .montando, .gravando: return .orange
+        case .transcrevendo, .montando, .gravando, .pausada: return .orange
         case .gravada: return .secondary
         }
     }
