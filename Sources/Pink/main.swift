@@ -167,6 +167,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func ganchoDeTeste(_ nome: String, _ q: [String: String]) {
         let m = PainelModelo.shared
         switch nome {
+        case "conversa":
+            // conversa de exemplo pra fotografar; a de verdade não é tocada nem salva
+            let c = Conversa.shared
+            JanelaApp.shared.mostrar(.conversa, semFoco: true)
+            if q["amostra"] == "0" { c.sairDaAmostra(); return }
+            if q["amostra"] == "1" { c.mostrarAmostra(Conversa.exemplo) }
+            guard c.amostra else { return }
+            if let n = Int(q["citar"] ?? ""), c.mensagens.indices.contains(n) { c.citar(c.mensagens[n]) }
+            if let r = q["selecionar"]?.split(separator: "-").compactMap({ Int($0) }), r.count == 2,
+               c.mensagens.indices.contains(r[0]), c.mensagens.indices.contains(r[1]) {
+                c.comecarSelecao(c.mensagens[r[0]]); c.tocar(c.mensagens[r[1]], shift: true)
+            }
+            if q["sair-selecao"] == "1" { c.sairSelecao() }
+            if q["acao"] == "1", let m = c.mensagens.last(where: { !$0.deMim && $0.acoes.contains { $0.tipo == .pendencia } }),
+               let a = m.acoes.first(where: { $0.tipo == .pendencia }) { c.executar(a, em: m) }
+            if let t = q["enviar"] { c.enviar(t) }
         case "descartar":
             // joga fora a revisão que está aberta na barra (pra limpar depois de um teste)
             m.descartar(m.modo)
@@ -250,7 +266,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         case "janela":
             // abre uma tela da janela do app (pra fotografar)
-            JanelaApp.shared.mostrar(Secao(rawValue: q["secao"] ?? "hoje"), gravacao: q["gravacao"], pessoa: q["pessoa"])
+            JanelaApp.shared.mostrar(Secao(rawValue: q["secao"] ?? "hoje"), gravacao: q["gravacao"], pessoa: q["pessoa"], semFoco: true)
         case "foto":
             let alvo: NSWindow? = q["janela"] == "ilha" ? Ilha.shared.janela : (q["janela"] == "app" ? JanelaApp.shared.janela
                                   : (q["janela"] == "gravador" ? GravadorJanela.shared.janelaDeTeste

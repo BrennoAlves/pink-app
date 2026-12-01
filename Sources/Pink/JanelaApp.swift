@@ -39,7 +39,8 @@ final class JanelaApp: NSObject, ObservableObject, NSWindowDelegate {
 
     private(set) var janela: NSWindow?
 
-    func mostrar(_ s: Secao? = nil, gravacao g: String? = nil, pessoa p: String? = nil) {
+    /// `semFoco` é só pras fotos de teste: aparece sem ativar o app nem pegar o teclado de quem está digitando.
+    func mostrar(_ s: Secao? = nil, gravacao g: String? = nil, pessoa p: String? = nil, semFoco: Bool = false) {
         if let s { secao = s }
         if let g { gravacao = g }
         if let p { pessoa = p }
@@ -60,6 +61,7 @@ final class JanelaApp: NSObject, ObservableObject, NSWindowDelegate {
             janela = w
         }
         Reunioes.shared.recarregar()
+        if semFoco { janela?.orderFrontRegardless(); return }
         NSApp.activate(ignoringOtherApps: true)
         janela?.makeKeyAndOrderFront(nil)
     }

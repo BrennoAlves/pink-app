@@ -24,6 +24,11 @@ protocol ConsultaIA: AnyObject {
     func cancelar()
 }
 
+/// IA que continua a mesma conversa entre chamadas. `sessao` nil começa do zero.
+protocol ConsultaComSessao: ConsultaIA {
+    var sessao: String? { get set }
+}
+
 extension ConsultaIA {
     func rodar(_ prompt: String) async throws -> String {
         try await rodar(prompt, aoTexto: { _ in }, aoFerramenta: { _ in })
@@ -50,6 +55,8 @@ struct LeitorStream {
     private(set) var texto = ""
     private(set) var resultado: String?
     private(set) var erroFinal: String?
+    /// Id da sessão do Claude (vem em toda linha do stream).
+    private(set) var sessao: String?
 
     /// Alimenta bytes como chegam do pipe; devolve os eventos das linhas completas.
     mutating func alimentar(_ d: Data) -> [EventoStream] {
@@ -65,6 +72,7 @@ struct LeitorStream {
 
     mutating func ler(linha: Data) -> EventoStream? {
         guard let obj = try? JSONSerialization.jsonObject(with: linha) as? [String: Any] else { return nil }
+        if let s = obj["session_id"] as? String, !s.isEmpty { sessao = s }
         switch obj["type"] as? String {
         case "stream_event":
             guard let ev = obj["event"] as? [String: Any] else { return nil }
@@ -106,11 +114,18 @@ struct LeitorStream {
 
 /// Adaptador de produção: o Claude Code já logado, em modo não interativo, com o MCP do cérebro só de leitura.
 /// Uma chamada por vez; começar outra cancela a anterior.
-final class ClaudeCLI: ConsultaIA {
+final class ClaudeCLI: ConsultaComSessao {
     static let shared = ClaudeCLI()
 
     private var processo: Process?
     private let fila = DispatchQueue(label: "pink.ia")
+    /// Guarda a sessão no Claude e continua nela na próxima chamada (a Conversa usa). Os outros usos não lembram nada.
+    var lembrar = false
+    private var _sessao: String?
+    var sessao: String? {
+        get { fila.sync { _sessao } }
+        set { fila.sync { _sessao = newValue } }
+    }
 
     static let leitura = ["abertas", "buscar", "ler_nota", "quem", "ligadas"].map { "mcp__cerebro__\($0)" }
     static let escrita = ["registrar_fato", "nova_pendencia", "mudar_status"].map { "mcp__cerebro__\($0)" }
@@ -158,9 +173,13 @@ final class ClaudeCLI: ConsultaIA {
             "--mcp-config", mcpJSON, "--strict-mcp-config",
             "--allowedTools", ClaudeCLI.leitura.joined(separator: ","),
             "--disallowedTools", ClaudeCLI.escrita.joined(separator: ","),
-            "--no-session-persistence",
             "--append-system-prompt", ClaudeCLI.regras,
         ]
+        if lembrar {
+            if let s = sessao { p.arguments! += ["--resume", s] }
+        } else {
+            p.arguments!.append("--no-session-persistence")
+        }
         p.currentDirectoryURL = URL(fileURLWithPath: Prefs.shared.cofre)
         p.environment = Shell.ambiente
         let entrada = Pipe(), saida = Pipe(), erro = Pipe()
@@ -191,8 +210,9 @@ final class ClaudeCLI: ConsultaIA {
                 p.waitUntilExit()
                 self?.fila.sync { if self?.processo === p { self?.processo = nil } }
                 if p.terminationReason == .uncaughtSignal { cont.resume(throwing: ErroIA.cancelado); return }
-                cont.resume(with: leitor.desfecho(codigo: p.terminationStatus,
-                                                  stderr: String(decoding: stderr.dados, as: UTF8.self)).mapError { $0 as Error })
+                let fim = leitor.desfecho(codigo: p.terminationStatus, stderr: String(decoding: stderr.dados, as: UTF8.self))
+                if let self, self.lembrar, case .success = fim, let s = leitor.sessao { self.sessao = s }
+                cont.resume(with: fim.mapError { $0 as Error })
             }
         }
     }

@@ -132,6 +132,11 @@ struct ItemRev: Identifiable {
     var cobrar = ""
     var situacao: Situacao = .rascunho
 
+    init(tipo: Tipo, nota: String = "", texto: String = "", titulo: String = "", com: String = "", proximo: String = "", cobrar: String = "") {
+        self.tipo = tipo; self.nota = nota; self.texto = texto; self.titulo = titulo
+        self.com = com; self.proximo = proximo; self.cobrar = cobrar
+    }
+
     init(_ i: ItemIA) {
         tipo = (i.tipo ?? "").lowercased().hasPrefix("pend") ? .pendencia : .fato
         nota = i.nota ?? ""

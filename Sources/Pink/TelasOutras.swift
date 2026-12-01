@@ -160,24 +160,33 @@ struct ConversaVista: View {
     @ObservedObject var c = Conversa.shared
     @ObservedObject var prefs = Prefs.shared
     @Environment(\.colorScheme) var esquema
+    @FocusState private var focoCampo: Bool
 
-    static let ideias = ["O que eu tenho pra cobrar hoje?", "Como tá o clima com a Lúcia?", "O que ficou combinado com a Joana do Torre A 310?",
+    static let ideias = ["O que eu tenho pra fazer hoje?", "Como tá o clima com a Lúcia?", "O que ficou combinado com a Joana do Torre A 310?",
                          "Quem faz aniversário esse mês?"]
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(alignment: .bottom) {
+            HStack(alignment: .bottom, spacing: 8) {
                 Cabecalho(titulo: "Conversa")
                 Spacer()
                 Toggle("Responder em voz", isOn: $prefs.falarRespostas).toggleStyle(.switch).controlSize(.mini).font(.system(size: 11.5))
-                if !c.mensagens.isEmpty { BotaoPink(titulo: "Limpar") { c.limpar() } }
+                    .padding(.trailing, 6)
+                if !c.mensagens.isEmpty {
+                    BotaoPink(titulo: c.selecionando ? "Cancelar seleção" : "Selecionar") {
+                        c.selecionando ? c.sairSelecao() : c.comecarSelecao()
+                    }
+                    .help("Escolher várias mensagens pra copiar, responder ou guardar")
+                    BotaoPink(titulo: "Nova conversa") { c.novaConversa() }
+                        .help("Guarda esta conversa e começa outra do zero")
+                }
             }
             .padding(.horizontal, 30).padding(.top, 44).padding(.bottom, 12)
 
             if c.mensagens.isEmpty && !c.pensando {
                 VStack(alignment: .leading, spacing: 10) {
                     Spacer()
-                    Text("Pergunta, pede ou desabafa. Eu respondo pelo que tá no cérebro.")
+                    Text("Pergunta, pede ou desabafa. Eu lembro da conversa inteira e respondo pelo que tá no cérebro.")
                         .font(.system(size: 13)).foregroundStyle(.secondary)
                     FlowLayout(espaco: 8) {
                         ForEach(Self.ideias, id: \.self) { i in
@@ -196,10 +205,12 @@ struct ConversaVista: View {
             } else {
                 ScrollViewReader { leitor in
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 12) {
-                            ForEach(c.mensagens) { m in bolha(m).id(m.id) }
+                        LazyVStack(alignment: .leading, spacing: 10) {
+                            ForEach(c.mensagens) { m in
+                                BolhaConversa(m: m, ultima: m.id == c.mensagens.last?.id, irPara: { irPara($0, leitor) }).id(m.id)
+                            }
                             if c.pensando {
-                                bolha(Mensagem(deMim: false, texto: c.parcial.isEmpty ? "Tramando..." : c.parcial), pensando: true).id("parcial")
+                                BolhaConversa(m: Mensagem(deMim: false, texto: c.parcial.isEmpty ? "Tramando..." : c.parcial), pensando: true).id("parcial")
                             }
                         }
                         .padding(.horizontal, 30).padding(.vertical, 8)
@@ -212,47 +223,317 @@ struct ConversaVista: View {
 
             if let e = c.erro { Text(e).font(.system(size: 12)).foregroundStyle(Tema.rosa).padding(.horizontal, 30) }
 
+            Group {
+                if c.selecionando { barraSelecao } else { campo }
+            }
+            .padding(.horizontal, 30).padding(.top, 8).padding(.bottom, 22)
+        }
+        .onExitCommand { if c.selecionando { c.sairSelecao() } else if !c.citando.isEmpty { c.citando = [] } }
+        .onChange(of: c.citando.count) { a, n in if n > a && !c.amostra { focoCampo = true } }
+    }
+
+    func irPara(_ id: String, _ leitor: ScrollViewProxy) {
+        withAnimation(.easeOut(duration: 0.25)) { leitor.scrollTo(id, anchor: .center) }
+        c.destaque = id
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { if c.destaque == id { withAnimation { c.destaque = nil } } }
+    }
+
+    var campo: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !c.citando.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(c.citando.count == 1 ? "RESPONDENDO A" : "RESPONDENDO A \(c.citando.count) MENSAGENS")
+                        .font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                    ForEach(c.citando, id: \.id) { q in
+                        HStack(spacing: 8) {
+                            CitacaoVista(q: q, compacta: true)
+                            Button { c.tirarCitacao(q.id) } label: {
+                                Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
+                                    .frame(width: 20, height: 20).background(Circle().fill(Tema.sutil(esquema)))
+                            }
+                            .buttonStyle(.plain).help("Tirar")
+                        }
+                    }
+                }
+            }
             HStack(spacing: 10) {
                 BotaoFalar()
-                TextField("Fala comigo...", text: $c.texto, axis: .vertical)
-                    .textFieldStyle(.plain).font(.system(size: 15)).lineLimit(1...5)
+                TextField(c.citando.isEmpty ? "Fala comigo..." : "Sua resposta pra isso...", text: $c.texto, axis: .vertical)
+                    .textFieldStyle(.plain).font(.system(size: 15)).lineLimit(1...6)
+                    .focused($focoCampo)
                     .onSubmit { c.enviar() }
                 if c.pensando { BotaoPink(titulo: "Parar") { c.cancelar() } }
                 else { BotaoPink(titulo: "Enviar", primario: !c.texto.isEmpty) { c.enviar() }.disabled(c.texto.isEmpty).opacity(c.texto.isEmpty ? 0.5 : 1) }
             }
-            .padding(.horizontal, 14).padding(.vertical, 10)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Tema.sutil(esquema)))
-            .padding(.horizontal, 30).padding(.top, 8).padding(.bottom, 22)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Tema.sutil(esquema)))
+    }
+
+    var barraSelecao: some View {
+        let n = c.selecionadas.count
+        return HStack(spacing: 8) {
+            Text(n == 0 ? "Clica nas mensagens. Com shift pega um trecho inteiro." : (n == 1 ? "1 selecionada" : "\(n) selecionadas"))
+                .font(.system(size: 12.5, weight: .medium)).foregroundStyle(n == 0 ? .secondary : Tema.tinta(esquema))
+            Spacer()
+            BotaoPink(titulo: "Todas") { c.selecionarTudo() }
+            Group {
+                BotaoPink(titulo: "Guardar no cérebro") { c.guardarSelecionadas() }
+                BotaoPink(titulo: "Responder a elas") { c.citarSelecionadas() }
+                BotaoPink(titulo: "Copiar", primario: n > 0) { c.copiarSelecionadas() }
+                    .keyboardShortcut("c", modifiers: .command)
+            }
+            .disabled(n == 0).opacity(n == 0 ? 0.45 : 1)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 11)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Tema.rosa.opacity(0.12)))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Tema.rosa.opacity(0.35), lineWidth: 1))
+    }
+}
+
+/// Uma mensagem: citação no topo, texto, notas, botões do Pink e, com o mouse em cima, responder, copiar e selecionar.
+struct BolhaConversa: View {
+    var m: Mensagem
+    var pensando = false
+    var ultima = false
+    var irPara: (String) -> Void = { _ in }
+    @ObservedObject var c = Conversa.shared
+    @State private var hover = false
+    @State private var copiado = false
+    @Environment(\.colorScheme) var esquema
+
+    var selecionada: Bool { c.selecionadas.contains(m.id) }
+    var acesa: Bool { selecionada || c.destaque == m.id }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            if c.selecionando && !pensando {
+                Image(systemName: selecionada ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 17)).foregroundStyle(selecionada ? Tema.rosa : Color.secondary.opacity(0.5))
+                    .padding(.top, 10)
+            }
+            if m.deMim { Spacer(minLength: 90) }
+            else { PinkDesenho(fase: pensando ? .pensando : .parado, animado: pensando).frame(width: 34, height: 31).padding(.top, 4) }
+            VStack(alignment: m.deMim ? .trailing : .leading, spacing: 3) {
+                bolha
+                if !pensando && !c.selecionando {
+                    ferramentas.opacity(hover ? 1 : 0).animation(.easeOut(duration: 0.12), value: hover)
+                }
+            }
+            if !m.deMim { Spacer(minLength: 90) }
+        }
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
+        .overlay {
+            if c.selecionando && !pensando {
+                Color.clear.contentShape(Rectangle())
+                    .onTapGesture { c.tocar(m, shift: NSEvent.modifierFlags.contains(.shift)) }
+            }
+        }
+        .contextMenu {
+            if !pensando {
+                Button("Responder") { c.citar(m) }
+                Button("Copiar") { c.copiar(m) }
+                Button("Selecionar várias") { c.comecarSelecao(m) }
+                if !m.deMim {
+                    Divider()
+                    Button("Ouvir") { c.falar(m.texto) }
+                    Button("Guardar no cérebro") { c.guardar(m) }
+                }
+            }
         }
     }
 
-    func bolha(_ m: Mensagem, pensando: Bool = false) -> some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            if m.deMim { Spacer(minLength: 90) }
-            else { PinkDesenho(fase: pensando ? .pensando : .parado, animado: pensando).frame(width: 34, height: 31) }
-            VStack(alignment: .leading, spacing: 6) {
-                textoMD(m.texto).font(.system(size: 14)).lineSpacing(2.5).textSelection(.enabled)
-                    .foregroundStyle(Tema.tinta(esquema).opacity(pensando ? 0.7 : 1))
-                if !m.deMim && !m.notas.isEmpty {
-                    FlowLayout(espaco: 6) {
-                        ForEach(m.notas, id: \.self) { n in
-                            Button { if ehPessoa(n) { JanelaApp.shared.mostrar(.pessoas, pessoa: n) } else { PainelModelo.shared.abrirNota(n) } } label: {
-                                Chip(texto: n, cor: Tema.rosa)
-                            }.buttonStyle(.plain)
-                        }
+    var bolha: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            ForEach(m.cita, id: \.id) { q in
+                Button { irPara(q.id) } label: { CitacaoVista(q: q) }.buttonStyle(.plain).help("Ir pra essa mensagem")
+            }
+            textoMD(m.texto).font(.system(size: 14)).lineSpacing(2.5).textSelection(.enabled)
+                .foregroundStyle(Tema.tinta(esquema).opacity(pensando ? 0.7 : 1))
+            if !m.deMim && !m.notas.isEmpty {
+                FlowLayout(espaco: 6) {
+                    ForEach(m.notas, id: \.self) { n in
+                        Button { if ehPessoa(n) { JanelaApp.shared.mostrar(.pessoas, pessoa: n) } else { PainelModelo.shared.abrirNota(n) } } label: {
+                            Chip(texto: n, cor: Tema.rosa)
+                        }.buttonStyle(.plain)
                     }
-                }
-                if !m.deMim && !pensando {
-                    HStack(spacing: 12) {
-                        Button("Guardar no cérebro") { c.guardar(m) }
-                        Button("Ouvir") { c.falar(m.texto) }
-                    }
-                    .buttonStyle(LinkPink()).font(.system(size: 11.5, weight: .medium))
                 }
             }
-            .padding(.horizontal, 13).padding(.vertical, 10)
-            .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(m.deMim ? Tema.rosa.opacity(0.2) : Tema.sutil(esquema)))
-            if !m.deMim { Spacer(minLength: 90) }
+            if !m.deMim && !pensando && !m.acoes.isEmpty { AcoesConversa(m: m, ultima: ultima) }
+        }
+        .padding(.horizontal, 13).padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(m.deMim ? Tema.rosa.opacity(0.2) : Tema.sutil(esquema)))
+        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(Tema.rosa.opacity(acesa ? 0.9 : 0), lineWidth: 2))
+        .animation(.easeOut(duration: 0.15), value: acesa)
+    }
+
+    var ferramentas: some View {
+        HStack(spacing: 12) {
+            Button("Responder") { c.citar(m) }
+            Button(copiado ? "Copiado" : "Copiar") {
+                c.copiar(m); copiado = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copiado = false }
+            }
+            Button("Selecionar") { c.comecarSelecao(m) }
+            if !m.deMim {
+                Button("Ouvir") { c.falar(m.texto) }
+                Button("Guardar no cérebro") { c.guardar(m) }
+            }
+        }
+        .buttonStyle(LinkPink()).font(.system(size: 11.5, weight: .medium))
+        .padding(.horizontal, 6)
+    }
+}
+
+/// A mensagem marcada, com a barrinha rosa do lado.
+struct CitacaoVista: View {
+    var q: Citacao
+    var compacta = false
+    @Environment(\.colorScheme) var esquema
+    var body: some View {
+        HStack(spacing: 8) {
+            RoundedRectangle(cornerRadius: 1.5).fill(Tema.rosa).frame(width: 3)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(q.deMim ? "Você" : "Pink").font(.system(size: 11, weight: .semibold)).foregroundStyle(Tema.rosa)
+                Text(semLinks(q.texto).replacingOccurrences(of: "\n", with: " "))
+                    .font(.system(size: 12)).foregroundStyle(Tema.tinta(esquema).opacity(0.65)).lineLimit(compacta ? 1 : 2)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 5).padding(.leading, 6).padding(.trailing, 8)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Os botões que o Pink pôs na resposta.
+struct AcoesConversa: View {
+    var m: Mensagem
+    var ultima: Bool
+    @ObservedObject var c = Conversa.shared
+    @Environment(\.colorScheme) var esquema
+
+    var body: some View {
+        let copias = m.acoes.filter { $0.tipo == .copiar }
+        let outras = m.acoes.filter { $0.tipo == .pendencia || $0.tipo == .fato || $0.tipo == .abrir }
+        let respostas = m.acoes.filter { $0.tipo == .responder }
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(copias) { a in CaixaCopiar(a: a) }
+            if !outras.isEmpty {
+                FlowLayout(espaco: 6) { ForEach(outras) { a in botao(a) } }
+            }
+            ForEach(outras.filter { c.abertaAcao == $0.id && !$0.gravada }) { a in CartaoGravar(a: a, m: m) }
+            if ultima && !respostas.isEmpty && !c.pensando {
+                FlowLayout(espaco: 6) {
+                    ForEach(respostas) { a in
+                        Button { c.executar(a, em: m) } label: {
+                            Text(a.rotulo).font(.system(size: 12, weight: .semibold)).foregroundStyle(Tema.rosa)
+                                .padding(.horizontal, 11).padding(.vertical, 5)
+                                .background(Capsule().stroke(Tema.rosa.opacity(0.6), lineWidth: 1.2))
+                        }
+                        .buttonStyle(Apertar()).help("Manda isso como resposta")
+                    }
+                }
+                .padding(.top, 2)
+            }
+        }
+    }
+
+    func botao(_ a: AcaoConversa) -> some View {
+        let icone = a.gravada ? "checkmark" : (a.tipo == .pendencia ? "plus" : (a.tipo == .fato ? "text.badge.plus" : "arrow.up.forward"))
+        let prefixo = a.tipo == .pendencia ? "Pendência" : (a.tipo == .fato ? "Fato" : "Abrir")
+        let aberto = c.abertaAcao == a.id
+        return Button { c.executar(a, em: m) } label: {
+            HStack(spacing: 5) {
+                Image(systemName: icone).font(.system(size: 10, weight: .bold))
+                Text(prefixo).font(.system(size: 11.5, weight: .semibold)).opacity(0.65)
+                Text(a.rotulo).font(.system(size: 12, weight: .medium)).lineLimit(1)
+            }
+            .foregroundStyle(a.gravada ? Color.green : Tema.tinta(esquema).opacity(0.9))
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(Capsule().fill(aberto ? Tema.rosa.opacity(0.18) : Color.primary.opacity(0.07)))
+        }
+        .buttonStyle(Apertar())
+        .disabled(a.gravada)
+        .help(a.gravada ? "Já está no cérebro" : (a.tipo == .abrir ? "Abrir a nota" : "Confere antes de gravar"))
+    }
+}
+
+/// Rascunho pronto pra colar em outro lugar.
+struct CaixaCopiar: View {
+    var a: AcaoConversa
+    @State private var copiado = false
+    @State private var tudo = false
+    @Environment(\.colorScheme) var esquema
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Text(a.rotulo.uppercased()).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary)
+                Spacer()
+                BotaoPink(titulo: copiado ? "Copiado" : "Copiar", primario: !copiado) {
+                    Conversa.copiarTexto(a.texto); copiado = true
+                }
+            }
+            Text(a.texto).font(.system(size: 13)).lineSpacing(2).textSelection(.enabled)
+                .foregroundStyle(Tema.tinta(esquema)).lineLimit(tudo ? nil : 10)
+                .fixedSize(horizontal: false, vertical: true)
+            if a.texto.count > 700 {
+                Button(tudo ? "Mostrar menos" : "Mostrar tudo") { tudo.toggle() }.buttonStyle(LinkPink()).font(.system(size: 11.5, weight: .medium))
+            }
+        }
+        .padding(11)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Tema.fundo(esquema).opacity(0.7)))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Tema.rosa.opacity(0.35), lineWidth: 1))
+    }
+}
+
+/// Confere a pendência ou o fato antes de gravar. Gravar é o segundo clique.
+struct CartaoGravar: View {
+    let a: AcaoConversa
+    let m: Mensagem
+    @State private var r: AcaoConversa
+    @ObservedObject var c = Conversa.shared
+    @Environment(\.colorScheme) var esquema
+
+    init(a: AcaoConversa, m: Mensagem) { self.a = a; self.m = m; _r = State(initialValue: a) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(a.tipo == .fato ? "FATO PRA GUARDAR · CONFERE ANTES" : "PENDÊNCIA NOVA · CONFERE ANTES")
+                .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary)
+            if a.tipo == .fato {
+                campo("nota", $r.nota)
+                campo("fato", $r.texto, linhas: 4)
+            } else {
+                campo("título", $r.titulo)
+                campo("com", $r.com)
+                campo("cobrar", $r.cobrar)
+                campo("próximo", $r.proximo, linhas: 4)
+            }
+            if let f = a.feito, !a.gravada {
+                Text(f.hasPrefix("parecida: ") ? String(f.dropFirst(10)) : f).font(.system(size: 11.5)).foregroundStyle(Tema.rosa).lineLimit(4)
+            }
+            HStack(spacing: 6) {
+                BotaoPink(titulo: c.gravandoAcao == a.id ? "Gravando..." : "Gravar no cérebro", primario: true) { c.gravar(r, em: m) }
+                if a.feito?.hasPrefix("parecida") == true {
+                    BotaoPink(titulo: "Gravar mesmo assim") { c.gravar(r, em: m, nova: true) }
+                }
+                BotaoPink(titulo: "Cancelar") { c.abertaAcao = nil }
+            }
+            .padding(.top, 2)
+        }
+        .padding(11)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Tema.fundo(esquema).opacity(0.7)))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Tema.linha(esquema), lineWidth: 1))
+    }
+
+    func campo(_ rotulo: String, _ b: Binding<String>, linhas: Int = 1) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(rotulo).font(.system(size: 11.5)).foregroundStyle(.secondary).frame(width: 58, alignment: .trailing)
+            TextField("", text: b, axis: .vertical).textFieldStyle(.plain).font(.system(size: 12.5)).lineLimit(1...linhas)
+                .padding(.horizontal, 7).padding(.vertical, 5)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Tema.sutil(esquema)))
         }
     }
 }
