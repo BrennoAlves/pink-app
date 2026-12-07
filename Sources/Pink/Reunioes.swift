@@ -137,7 +137,7 @@ final class Reunioes: ObservableObject {
 
     /// Só muda a ilha se a barra não estiver no meio de outra coisa.
     private func mostrarFase(_ f: Fase) {
-        if !PainelModelo.shared.rodando { Estado.shared.entrar(f) }
+        Estado.shared.entrar(f)
     }
 
     /// Cada mudança na revisão vai pro disco.
@@ -220,15 +220,7 @@ final class Reunioes: ObservableObject {
 
     func transcricao(_ g: Gravacao) -> String { (try? String(contentsOf: g.transcricao, encoding: .utf8)) ?? "" }
 
-    func perguntar(_ g: Gravacao, _ pergunta: String) async throws -> String {
-        let r = try await iaTela.rodar(Prompts.perguntarGravacao(pergunta, titulo: g.nomeVisivel, transcricao: transcricao(g)))
-        return Resposta.ler(r).texto
-    }
 
-    func rascunhoResumo(_ g: Gravacao) async throws -> String {
-        let ata = revisao(g)?.ata
-        return try await iaTela.rodar(Prompts.resumoParaParticipantes(titulo: g.nomeVisivel, ata: ata, transcricao: transcricao(g)))
-    }
 
     /// Reescreve a ata pedindo em texto ("mais curta", "tira a decisão 3"). Mantém os itens.
     func ajustarAta(_ g: Gravacao, pedido: String) async throws {

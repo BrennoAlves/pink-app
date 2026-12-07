@@ -98,30 +98,6 @@ final class ArmazemTests: XCTestCase {
         XCTAssertEqual(l[1].marcas, [Marca(t: 12, texto: "valor")])
     }
 
-    func testSecoesComigoDaNotaDePessoa() {
-        let nota = """
-        # Paulo
-
-        ## Resumo
-        diretor
-
-        ## Comigo
-        _lido das mensagens em 2026-11-25_
-
-        ### Quem é pra mim
-        Paizão do financeiro.
-
-        ### Só entre nós
-        Saída.
-
-        ## Histórico
-        - 2026-11-25 · x
-        """
-        let s = PessoaVista.secoesComigo(nota)
-        XCTAssertEqual(s.map(\.titulo), ["Quem é pra mim", "Só entre nós"])
-        XCTAssertEqual(s[0].texto, "Paizão do financeiro.")
-        XCTAssertEqual(s[1].texto, "Saída.")
-    }
 
     func testSemLinks() {
         XCTAssertEqual(semLinks("Falei com [[Lúcia Prado|Lúcia]] e [[Otávio]]."), "Falei com Lúcia e Otávio.")
@@ -146,15 +122,6 @@ final class JanelaTests: XCTestCase {
         XCTAssertTrue(s[0].proximo.contains("O pedido vence 27/11"))
     }
 
-    func testPlacar() {
-        let p = Placar("Corinthians 4 x 0 Botafogo, 18/11, Brasileirão")
-        XCTAssertEqual(p?.casa, "Corinthians")
-        XCTAssertEqual(p?.fora, "Botafogo")
-        XCTAssertEqual(p?.golsCasa, 4)
-        XCTAssertEqual(p?.golsFora, 0)
-        XCTAssertEqual(p?.resto, "18/11, Brasileirão")
-        XCTAssertNil(Placar("ainda não jogou"))
-    }
 
     func testSecoesDaNota() {
         let s = secoesDaNota("# x\n\n## Resumo\num\ndois\n\n## Decisões\n- a\n")

@@ -132,7 +132,6 @@ final class GravadorJanela: ObservableObject {
             switch como {
             case .voz:
                 r.registrar(audio: url, tipo: "voz", titulo: t, duracao: duracao, marcas: marcas, anotacoes: a)
-                PainelModelo.shared.escolher(.voz)
             case .reuniao:
                 r.registrar(audio: url, tipo: "reuniao", titulo: t, duracao: duracao, marcas: marcas, anotacoes: a, modelo: mod)
             case .soAudio:
@@ -196,7 +195,7 @@ struct GravadorVista: View {
 
     var cabecalho: some View {
         HStack(spacing: 10) {
-            PinkDesenho(fase: g.gravando && !g.pausado ? .gravando : .parado).frame(width: 40, height: 36)
+            PinkDesenho(fase: g.gravando && !g.pausado ? .gravando : .parado, animado: c.visivel).frame(width: 40, height: 36)
             HStack(spacing: 4) {
                 ForEach(TipoGravacao.allCases) { t in
                     Button { c.tipo = t } label: {
@@ -325,7 +324,7 @@ struct GravadorVista: View {
     var rodape: some View {
         HStack(spacing: 10) {
             Text(g.gravando ? (g.pausado ? "Pausado. Ninguém tá ouvindo." : estado.fala)
-                 : (c.tipo == .reuniao ? "Grava que eu monto a ata." : "Segura \(Prefs.shared.atalhoVoz.texto) e fala, tipo rádio."))
+                 : (c.tipo == .reuniao ? "Grava que eu monto a ata." : "Fala que eu anoto. Paro quando você mandar."))
                 .font(Tema.fala).foregroundStyle(Tema.tinta(esquema).opacity(0.75)).lineLimit(1)
             Spacer()
             Group {

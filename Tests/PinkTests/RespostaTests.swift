@@ -35,7 +35,6 @@ final class RespostaTests: XCTestCase {
     }
 
     func testPromptsUsamAsInstrucoesDaResposta() {
-        XCTAssertTrue(Prompts.perguntar("x").contains(Resposta.pedidoFontes))
         XCTAssertTrue(ClaudeCLI.regras.contains(Resposta.regraLinks))
     }
 }

@@ -29,9 +29,8 @@ struct Atalho: Codable, Equatable {
     var tecla: UInt32
     var mods: UInt32 // Carbon (optionKey, shiftKey, cmdKey, controlKey)
 
-    static let barra = Atalho(tecla: UInt32(kVK_Space), mods: UInt32(optionKey))
-    /// O atalho antigo da barra, trocado por ⌥Espaço em 2026-11-25.
-    static let barraAntiga = Atalho(tecla: UInt32(kVK_ANSI_P), mods: UInt32(optionKey | shiftKey))
+    static let janela = Atalho(tecla: UInt32(kVK_Space), mods: UInt32(optionKey))
+    static let gravar = Atalho(tecla: UInt32(kVK_ANSI_R), mods: UInt32(optionKey | shiftKey))
     static let voz = Atalho(tecla: UInt32(kVK_ANSI_V), mods: UInt32(optionKey | shiftKey))
 
     var texto: String {
@@ -79,21 +78,18 @@ final class Prefs: ObservableObject {
     @Published var python: String { didSet { d.set(python, forKey: "python") } }
     @Published var mostrarIlha: Bool { didSet { d.set(mostrarIlha, forKey: "mostrarIlha") } }
     @Published var whisper: String { didSet { d.set(whisper, forKey: "whisper") } }
-    @Published var mascote: Bool { didSet { d.set(mascote, forKey: "mascote") } }
-    @Published var atalhoBarra: Atalho { didSet { salvar(atalhoBarra, "atalhoBarra"); NotificationCenter.default.post(name: .atalhosMudaram, object: nil) } }
+    /// Abre a janela do Pink (era o atalho da barra rápida, mesma chave).
+    @Published var atalhoJanela: Atalho { didSet { salvar(atalhoJanela, "atalhoBarra"); NotificationCenter.default.post(name: .atalhosMudaram, object: nil) } }
+    /// Começa a gravar uma reunião; gravando, abre o gravador.
+    @Published var atalhoGravar: Atalho { didSet { salvar(atalhoGravar, "atalhoGravar"); NotificationCenter.default.post(name: .atalhosMudaram, object: nil) } }
+    /// Começa uma nota de voz; gravando, para e manda pra revisão.
     @Published var atalhoVoz: Atalho { didSet { salvar(atalhoVoz, "atalhoVoz"); NotificationCenter.default.post(name: .atalhosMudaram, object: nil) } }
     /// Pink fixo na Dock (app normal), além do ícone na barra de menu.
     @Published var dock: Bool { didSet { d.set(dock, forKey: "dock") } }
     /// Nomes que o whisper erra, separados por vírgula (Joana, Torre A 505, Horizonte...).
     @Published var dicionario: String { didSet { d.set(dicionario, forKey: "dicionario") } }
-    /// Quantas vezes por dia o mascote pode aparecer sem ser chamado.
-    @Published var avisosPorDia: Int { didSet { d.set(avisosPorDia, forKey: "avisosPorDia") } }
-    @Published var boletimManha: Int { didSet { d.set(boletimManha, forKey: "boletimManha") } }   // hora
-    @Published var boletimTarde: Int { didSet { d.set(boletimTarde, forKey: "boletimTarde") } }
     /// Perguntar se grava quando o Meet, Teams ou Zoom liga o microfone.
     @Published var perguntarChamada: Bool { didSet { d.set(perguntarChamada, forKey: "perguntarChamada") } }
-    /// A Conversa responde em voz também.
-    @Published var falarRespostas: Bool { didSet { d.set(falarRespostas, forKey: "falarRespostas") } }
     /// Modelo das respostas, atas e fichas do Pink. Sonnet por padrão; o Opus custa umas 3 vezes mais.
     @Published var modeloIA: String { didSet { d.set(modeloIA, forKey: "modeloIA") } }
 
@@ -104,18 +100,13 @@ final class Prefs: ObservableObject {
         python = d.string(forKey: "python") ?? Prefs.acharPython()
         mostrarIlha = d.object(forKey: "mostrarIlha") as? Bool ?? true
         whisper = d.string(forKey: "whisper") ?? "small"
-        mascote = d.bool(forKey: "mascote")
-        atalhoBarra = Prefs.ler(d, "atalhoBarra") ?? .barra
+        atalhoJanela = Prefs.ler(d, "atalhoBarra") ?? .janela
+        atalhoGravar = Prefs.ler(d, "atalhoGravar") ?? .gravar
         atalhoVoz = Prefs.ler(d, "atalhoVoz") ?? .voz
         dock = d.object(forKey: "dock") as? Bool ?? true
         dicionario = d.string(forKey: "dicionario") ?? ""
-        avisosPorDia = d.object(forKey: "avisosPorDia") as? Int ?? 3
-        boletimManha = d.object(forKey: "boletimManha") as? Int ?? 9
-        boletimTarde = d.object(forKey: "boletimTarde") as? Int ?? 18
         perguntarChamada = d.object(forKey: "perguntarChamada") as? Bool ?? true
-        falarRespostas = d.bool(forKey: "falarRespostas")
         modeloIA = d.string(forKey: "modeloIA") ?? "sonnet"
-        if atalhoBarra == .barraAntiga { atalhoBarra = .barra; salvar(.barra, "atalhoBarra") }
     }
 
     private func salvar(_ a: Atalho, _ k: String) { d.set(try? JSONEncoder().encode(a), forKey: k) }
@@ -142,7 +133,6 @@ final class Prefs: ObservableObject {
 
 extension Notification.Name {
     static let atalhosMudaram = Notification.Name("pink.atalhosMudaram")
-    static let mascoteMenu = Notification.Name("pink.mascoteMenu")
     static let pendenciasMudaram = Notification.Name("pink.pendenciasMudaram")
 }
 

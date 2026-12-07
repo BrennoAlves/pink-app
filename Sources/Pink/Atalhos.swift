@@ -5,9 +5,9 @@ import Carbon.HIToolbox
 final class AtalhosGlobais {
     static let shared = AtalhosGlobais()
 
-    var aoBarra: () -> Void = {}
-    var aoVozApertar: () -> Void = {}
-    var aoVozSoltar: () -> Void = {}
+    var aoJanela: () -> Void = {}
+    var aoGravar: () -> Void = {}
+    var aoVoz: () -> Void = {}
 
     private var refs: [EventHotKeyRef?] = []
     private var handler: EventHandlerRef?
@@ -35,7 +35,7 @@ final class AtalhosGlobais {
         for r in refs { if let r { UnregisterEventHotKey(r) } }
         refs = []
         let assinatura = OSType(0x50494E4B) // 'PINK'
-        for (i, a) in [Prefs.shared.atalhoBarra, Prefs.shared.atalhoVoz].enumerated() {
+        for (i, a) in [Prefs.shared.atalhoJanela, Prefs.shared.atalhoGravar, Prefs.shared.atalhoVoz].enumerated() {
             var ref: EventHotKeyRef?
             RegisterEventHotKey(a.tecla, a.mods, EventHotKeyID(signature: assinatura, id: UInt32(i + 1)),
                                 GetApplicationEventTarget(), 0, &ref)
@@ -45,9 +45,9 @@ final class AtalhosGlobais {
 
     private func disparar(_ id: UInt32, solto: Bool) {
         switch (id, solto) {
-        case (1, false): aoBarra()
-        case (2, false): aoVozApertar()
-        case (2, true): aoVozSoltar()
+        case (1, false): aoJanela()
+        case (2, false): aoGravar()
+        case (3, false): aoVoz()
         default: break
         }
     }

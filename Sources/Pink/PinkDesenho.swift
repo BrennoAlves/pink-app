@@ -136,9 +136,12 @@ struct PinkDesenho: View {
     /// Sobrancelha mais baixa e cabeça virada (emburrado).
     var bravo = false
 
+    /// Só anima trabalhando (gravando, transcrevendo, montando) e quando quem usa diz que está visível.
+    /// Parado é um desenho parado: não gasta nada.
     var body: some View {
-        if animado {
-            TimelineView(.animation) { ctx in
+        if animado && fase.ativo {
+            // 30 quadros bastam pra respirar e piscar; o dobro só gasta bateria
+            TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
                 corpo(ajustar(Pose.para(fase, t: ctx.date.timeIntervalSinceReferenceDate), t: ctx.date.timeIntervalSinceReferenceDate))
             }
         } else {

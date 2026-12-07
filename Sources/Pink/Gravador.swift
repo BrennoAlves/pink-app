@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import CoreAudio
 import Foundation
@@ -185,50 +186,109 @@ final class Gravador: NSObject, ObservableObject {
     }
 }
 
-/// Percebe quando outro app (Meet, Teams, Zoom) liga o microfone, pra ilha perguntar se grava.
-/// Lê a propriedade "rodando em algum lugar" do microfone padrão; não grava nada sozinho.
+/// Percebe quando uma chamada (Meet, Teams, Zoom, WhatsApp...) liga o microfone, pra perguntar se grava.
+/// Não fica checando: o macOS avisa quando qualquer microfone liga ou desliga (inclusive fone e câmera,
+/// não só o microfone padrão). Não grava nada sozinho.
 @MainActor
 final class DetectorChamada: ObservableObject {
     static let shared = DetectorChamada()
     @Published private(set) var microfoneEmUso = false
-    /// Quem mostra a pergunta liga aqui.
+    /// App de chamada na frente quando o microfone ligou, pra pergunta dizer qual é.
+    @Published private(set) var app: String?
     var aoComecarChamada: () -> Void = {}
-    private var timer: Timer?
-
-    func ligar() {
-        timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { _ in
-            Task { @MainActor in DetectorChamada.shared.checar() }
-        }
-    }
-
-    private var seguidas = 0
-    private var avisou = false
+    var aoAcabarChamada: () -> Void = {}
     /// Quando a última gravação do Pink acabou (o microfone ainda aparece "em uso" por uns segundos).
     var ultimaGravacao = Date.distantPast
 
-    /// Só pergunta se o microfone ficar em uso por uns 12 s seguidos (ditado e áudio curto de WhatsApp não contam),
-    /// e nunca logo depois de uma gravação do próprio Pink.
-    private func checar() {
-        if Gravador.shared.gravando { ultimaGravacao = Date() }
-        let emUso = DetectorChamada.microfoneRodando() && !Gravador.shared.gravando && Date().timeIntervalSince(ultimaGravacao) > 20
-        seguidas = emUso ? seguidas + 1 : 0
-        if !emUso { avisou = false }
-        if seguidas >= 4 && !avisou { avisou = true; aoComecarChamada() }
-        microfoneEmUso = emUso && seguidas >= 4
+    private var ouvidos: Set<AudioObjectID> = []
+    private var confirmar: DispatchWorkItem?
+    private var avisou = false
+    /// Quanto o microfone tem que ficar ligado pra contar como chamada (ditado e áudio de WhatsApp não contam).
+    var espera: TimeInterval = 8
+
+    func ligar() {
+        var end = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices,
+                                             mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        // fone ou câmera conectou: passa a escutar o aparelho novo também
+        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &end, DispatchQueue.main) { _, _ in
+            MainActor.assumeIsolated { DetectorChamada.shared.escutarAparelhos(); DetectorChamada.shared.mudou() }
+        }
+        escutarAparelhos()
+        mudou()
     }
 
-    nonisolated static func microfoneRodando() -> Bool {
-        var id = AudioDeviceID(0)
-        var tam = UInt32(MemoryLayout<AudioDeviceID>.size)
-        var end = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice,
+    private func escutarAparelhos() {
+        for id in DetectorChamada.entradas() where !ouvidos.contains(id) {
+            var end = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
+                                                 mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+            let ok = AudioObjectAddPropertyListenerBlock(id, &end, DispatchQueue.main) { _, _ in
+                MainActor.assumeIsolated { DetectorChamada.shared.mudou() }
+            }
+            if ok == noErr { ouvidos.insert(id) }
+        }
+    }
+
+    /// Algum microfone ligou ou desligou.
+    func mudou() {
+        if Gravador.shared.gravando { ultimaGravacao = Date() }
+        let ligado = DetectorChamada.algumMicrofoneLigado()
+        let emUso = ligado && !Gravador.shared.gravando && Date().timeIntervalSince(ultimaGravacao) > 20
+        confirmar?.cancel()
+        if emUso {
+            guard !avisou else { return }
+            let w = DispatchWorkItem { [weak self] in
+                guard let self, DetectorChamada.algumMicrofoneLigado(), !Gravador.shared.gravando else { return }
+                self.avisou = true
+                self.microfoneEmUso = true
+                self.app = DetectorChamada.appDeChamada()
+                self.aoComecarChamada()
+            }
+            confirmar = w
+            DispatchQueue.main.asyncAfter(deadline: .now() + espera, execute: w)
+        } else if !ligado || Gravador.shared.gravando {
+            if avisou || microfoneEmUso { aoAcabarChamada() }
+            avisou = false
+            microfoneEmUso = false
+            app = nil
+        }
+    }
+
+    /// Todos os aparelhos com entrada de som (microfone do Mac, fone, câmera, interface).
+    nonisolated static func entradas() -> [AudioObjectID] {
+        var end = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices,
                                              mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &end, 0, nil, &tam, &id) == noErr, id != 0 else { return false }
-        var rodando = UInt32(0)
-        tam = UInt32(MemoryLayout<UInt32>.size)
-        end.mSelector = kAudioDevicePropertyDeviceIsRunningSomewhere
-        guard AudioObjectGetPropertyData(id, &end, 0, nil, &tam, &rodando) == noErr else { return false }
-        return rodando != 0
+        var tam = UInt32(0)
+        guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &end, 0, nil, &tam) == noErr, tam > 0 else { return [] }
+        var ids = [AudioObjectID](repeating: 0, count: Int(tam) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &end, 0, nil, &tam, &ids) == noErr else { return [] }
+        return ids.filter { id in
+            var e = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreams,
+                                               mScope: kAudioObjectPropertyScopeInput, mElement: kAudioObjectPropertyElementMain)
+            var t = UInt32(0)
+            return AudioObjectGetPropertyDataSize(id, &e, 0, nil, &t) == noErr && t > 0
+        }
+    }
+
+    nonisolated static func algumMicrofoneLigado() -> Bool {
+        entradas().contains { id in
+            var end = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
+                                                 mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+            var rodando = UInt32(0)
+            var tam = UInt32(MemoryLayout<UInt32>.size)
+            return AudioObjectGetPropertyData(id, &end, 0, nil, &tam, &rodando) == noErr && rodando != 0
+        }
+    }
+
+    static let appsDeChamada: [String: String] = [
+        "us.zoom.xos": "Zoom", "com.microsoft.teams2": "Teams", "com.microsoft.teams": "Teams", "com.apple.FaceTime": "FaceTime",
+        "net.whatsapp.WhatsApp": "WhatsApp", "desktop.WhatsApp": "WhatsApp", "com.tinyspeck.slackmacgap": "Slack",
+        "com.cisco.webexmeetingsapp": "Webex", "com.hnc.Discord": "Discord", "com.google.Chrome.app.kjgfgldnnfoeklkmfkjfagphfepbbdan": "Meet",
+    ]
+
+    /// O app de chamada que está na frente, se for um conhecido.
+    static func appDeChamada() -> String? {
+        guard let id = NSWorkspace.shared.frontmostApplication?.bundleIdentifier else { return nil }
+        return appsDeChamada[id]
     }
 }
 

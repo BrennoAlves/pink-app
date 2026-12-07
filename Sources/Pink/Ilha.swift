@@ -18,10 +18,15 @@ final class Ilha: ObservableObject {
     @Published var larguraNotch: CGFloat = 0
     /// Altura da barra de menu (tela sem notch: a ilha mora dentro dela).
     @Published var alturaMenu: CGFloat = 24
-    /// Outro app ligou o microfone: a ilha pergunta se grava. Some sozinha em 20 s.
+    /// Outro app ligou o microfone: a ilha pergunta se grava. Some quando a chamada acaba ou o Brenno responde.
     @Published var perguntaChamada = false
     /// Mouse em cima: a ilha cresce e mostra tempo, botões e atalhos.
     @Published var hover = false
+    /// O que o Pink fala parado. Troca de tempos em tempos, com uma mexidinha.
+    @Published private(set) var frase = "Tô de olho."
+    /// Uns segundos de animação quando ele solta uma gracinha. Parado, o desenho fica parado (não gasta nada).
+    @Published private(set) var animando = false
+    private var relogioGracinha: Timer?
 
     private(set) var janela: NSPanel!
     private var sacola = Set<AnyCancellable>()
@@ -47,18 +52,11 @@ final class Ilha: ObservableObject {
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in
             Task { @MainActor in Ilha.shared.posicionar() }
         }
-        // a ilha aparece enquanto o Pink faz algo, no desfecho (que o Estado tira sozinho depois de 3 s)
-        // e enquanto o Brenno deixar ela aberta
-        Estado.shared.$fase
-            .combineLatest($expandida, Prefs.shared.$mostrarIlha, Gravador.shared.$gravando)
-            .combineLatest($perguntaChamada, GravadorJanela.shared.$visivel)
-            .map { a, pergunta, walkie in
-                let (fase, expandida, mostrar, gravando) = a
-                // com o gravador aberto na tela, a ilha não repete a gravação
-                if pergunta { return true }
-                if gravando && !walkie { return true }
-                return mostrar && ((fase != .parado && !(gravando && walkie)) || expandida)
-            }
+        // o Pink mora na barra do topo: fica sempre lá (dá pra desligar nas Preferências),
+        // e aparece de qualquer jeito gravando ou perguntando de chamada
+        Prefs.shared.$mostrarIlha
+            .combineLatest(Gravador.shared.$gravando, $perguntaChamada)
+            .map { mostrar, gravando, pergunta in mostrar || gravando || pergunta }
             .removeDuplicates()
             .sink { [weak self] v in self?.mudar(v) }
             .store(in: &sacola)
@@ -99,7 +97,41 @@ final class Ilha: ObservableObject {
     func perguntarSeGrava() {
         guard Prefs.shared.perguntarChamada, !Gravador.shared.gravando else { return }
         perguntaChamada = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in self?.perguntaChamada = false }
+    }
+
+    func chamadaAcabou() { perguntaChamada = false }
+
+    /// Solta uma frase nova e se mexe uns segundos. Roda a cada 20 min e quando as pendências mudam.
+    func gracinha() {
+        frase = Ilha.sortearFrase(atual: frase)
+        guard janela?.isVisible == true, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        animando = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.animando = false }
+    }
+
+    func ligarGracinhas() {
+        relogioGracinha?.invalidate()
+        relogioGracinha = Timer.scheduledTimer(withTimeInterval: 20 * 60, repeats: true) { _ in
+            Task { @MainActor in Ilha.shared.gracinha() }
+        }
+        Pendencias.shared.$total.removeDuplicates().dropFirst()
+            .sink { _ in DispatchQueue.main.async { Ilha.shared.gracinha() } }
+            .store(in: &sacola)
+    }
+
+    static let frasesSoltas = ["Tô de olho.", "Ninguém fala nada que eu não escute.", "Esfregando as patinhas...", "Pronto pra espionar.",
+                               "O dossiê tá em dia.", "Quieto, mas ouvindo.", "Chama que eu gravo.", "Tramando o próximo golpe..."]
+
+    static func sortearFrase(atual: String) -> String {
+        let p = Pendencias.shared
+        var opcoes = frasesSoltas
+        let cobrar = p.praHoje.filter(\.cobrarAgora).count
+        let hoje = p.praHoje.count
+        if cobrar > 0 { opcoes += ["\(cobrar) te devendo. Bora infernizar?", "\(cobrar) na lista negra de hoje."] }
+        if hoje > 0 { opcoes += ["\(hoje) com o seu nome pra hoje.", "Hoje tem \(hoje). Eu só aponto."] }
+        let esp = Reunioes.shared.esperando.count
+        if esp > 0 { opcoes += [esp == 1 ? "Um dossiê esperando sua canetada." : "\(esp) dossiês esperando sua canetada."] }
+        return opcoes.filter { $0 != atual }.randomElement() ?? atual
     }
 
     func clicar() {
@@ -118,7 +150,7 @@ struct IlhaVista: View {
     var largura: CGFloat {
         if !ilha.aberta { return max(ilha.larguraNotch, 120) }
         if ilha.expandida { return 480 }
-        if ilha.perguntaChamada { return topo > 0 ? max(ilha.larguraNotch + 40, 380) : 360 }
+        if ilha.perguntaChamada { return topo > 0 ? max(ilha.larguraNotch + 40, 470) : 460 }
         // pequena por padrão (o Pink, a fala e a onda); com o mouse em cima cresce e mostra tempo e atalhos
         if ilha.hover { return topo > 0 ? max(ilha.larguraNotch + 40, 460) : 440 }
         return topo > 0 ? max(ilha.larguraNotch + 40, 300) : 230
@@ -165,10 +197,10 @@ struct IlhaVista: View {
     @ViewBuilder var linhaPrincipal: some View {
         if ilha.perguntaChamada {
             HStack(spacing: 9) {
-                PinkDesenho(fase: .gravando).frame(width: 30, height: 27)
-                Text("Chamada começou. Gravo a reunião?").font(.system(size: 12.5, weight: .medium, design: .rounded)).foregroundStyle(.white)
+                PinkDesenho(fase: .gravando, animado: ilha.aberta).frame(width: 30, height: 27)
+                Text(DetectorChamada.shared.app.map { "Chamada no \($0). Gravo?" } ?? "Chamada começou. Gravo a reunião?").font(.system(size: 12.5, weight: .medium, design: .rounded)).foregroundStyle(.white).lineLimit(1)
                 Spacer(minLength: 6)
-                botaoIlha("Gravar") { ilha.perguntaChamada = false; GravadorJanela.shared.comecar(tipo: .reuniao) }
+                botaoIlha("Gravar") { ilha.perguntaChamada = false; Notificacoes.limpar(); GravadorJanela.shared.comecar(tipo: .reuniao) }
                 botaoIlha("Agora não", claro: false) { ilha.perguntaChamada = false }
             }
         } else {
@@ -187,13 +219,21 @@ struct IlhaVista: View {
 
     var textoIlha: String {
         if gravador.gravando && gravador.pausado { return "Pausado. Ninguém tá ouvindo." }
+        if !gravador.gravando && estado.fase == .parado { return ilha.frase }
         return estado.status
+    }
+
+    /// Parado, o Pink só se mexe quando solta uma gracinha.
+    var faseDoPink: Fase {
+        if gravador.gravando && !estado.fase.ativo { return .gravando }
+        if estado.fase == .parado && ilha.animando { return .pensando }
+        return estado.fase
     }
 
     /// Fechada: só o Pink, a fala e a onda do som. Com o mouse em cima: tempo, botões e atalhos.
     var linhaNormal: some View {
         HStack(spacing: 8) {
-            PinkDesenho(fase: gravador.gravando && !estado.fase.ativo ? .gravando : estado.fase)
+            PinkDesenho(fase: faseDoPink, animado: ilha.aberta)
                 .frame(width: 28, height: min(25, linha - 2))
             Text(textoIlha)
                 .font(.system(size: topo > 0 ? 12.5 : 11.5, weight: .medium, design: .rounded))
@@ -234,12 +274,14 @@ struct IlhaVista: View {
                 bolinha("chevron.down", ajuda: "Abrir o gravador") { GravadorJanela.shared.mostrar() }
             }
         } else {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 if estado.fase.ativo {
                     Cronometro(inicio: estado.inicio).font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundStyle(.white.opacity(0.75))
                 }
-                Text("\(Prefs.shared.atalhoBarra.texto) barra  ·  \(Prefs.shared.atalhoVoz.texto) grava")
-                    .font(.system(size: 10.5, weight: .medium)).foregroundStyle(.white.opacity(0.55))
+                bolinha("record.circle", ajuda: "Gravar reunião (\(Prefs.shared.atalhoGravar.texto))", destaque: true) { GravadorJanela.shared.comecar(tipo: .reuniao) }
+                bolinha("mic.fill", ajuda: "Nota de voz (\(Prefs.shared.atalhoVoz.texto))") { GravadorJanela.shared.comecar(tipo: .voz) }
+                bolinha("checklist", ajuda: "Pendências") { JanelaApp.shared.mostrar(.pendencias) }
+                bolinha("waveform", ajuda: "Gravações (\(Prefs.shared.atalhoJanela.texto))") { JanelaApp.shared.mostrar(.gravacoes) }
             }
         }
     }
@@ -289,9 +331,8 @@ struct IlhaVista: View {
                 HStack(spacing: 6) {
                     botaoIlha("Abrir o Pink") { fecharE { JanelaApp.shared.mostrar() } }
                     botaoIlha("Gravar", claro: false) { fecharE { GravadorJanela.shared.comecar(tipo: .reuniao) } }
-                    botaoIlha("Conversar", claro: false) { fecharE { JanelaApp.shared.mostrar(.conversa) } }
                     Spacer()
-                    Text(Prefs.shared.atalhoBarra.texto + " barra").font(.system(size: 10.5, weight: .medium)).foregroundStyle(.white.opacity(0.45))
+                    Text(Prefs.shared.atalhoJanela.texto + " abre o Pink").font(.system(size: 10.5, weight: .medium)).foregroundStyle(.white.opacity(0.45))
                 }
                 .padding(.horizontal, 6)
             }
@@ -342,17 +383,16 @@ struct IlhaVista: View {
         var l: [LinhaDia] = []
         if let g = r.lista.first(where: { r.processando.contains($0.base) }) {
             let p = g.andamento.map { ", \($0.texto)" } ?? ""
-            l.append(LinhaDia(letra: "R", texto: "\(g.situacao == .transcrevendo ? "Transcrevendo" : "Montando a ata de") \(g.nomeVisivel)\(p)", secao: .reunioes))
+            l.append(LinhaDia(letra: "R", texto: "\(g.situacao == .transcrevendo ? "Transcrevendo" : "Montando a ata de") \(g.nomeVisivel)\(p)", secao: .gravacoes))
         }
         if !r.esperando.isEmpty {
             l.append(LinhaDia(letra: "\(r.esperando.count)", texto: r.esperando.count == 1 ? "\(r.esperando[0].nomeVisivel) esperando sua revisão" : "gravações esperando sua revisão",
-                              destaque: true, secao: .reunioes))
+                              destaque: true, secao: .gravacoes))
         }
-        if !estado.cobrarHoje.isEmpty {
-            l.append(LinhaDia(letra: "\(estado.cobrarHoje.count)", texto: "pra hoje, começando por \(estado.cobrarHoje[0].titulo)", destaque: true, secao: .hoje))
+        let hoje = Pendencias.shared.praHoje
+        if !hoje.isEmpty {
+            l.append(LinhaDia(letra: "\(hoje.count)", texto: "pra hoje, começando por \(hoje[0].titulo)", destaque: true, secao: .pendencias))
         }
-        if let a = Radar.shared.aniversarios.first { l.append(LinhaDia(letra: "A", texto: "Aniversário de \(a.nome), \(a.quando)", secao: .hoje)) }
-        if let f = Radar.shared.futebol { l.append(LinhaDia(letra: "T", texto: f.ultimo, secao: .hoje)) }
         if l.isEmpty { l.append(LinhaDia(letra: "✓", texto: "Tudo em dia. Nada pedindo atenção agora.")) }
         return l
     }

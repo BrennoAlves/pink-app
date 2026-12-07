@@ -31,7 +31,19 @@ struct ReunioesVista: View {
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
-                Cabecalho(titulo: "Reuniões").padding(.leading, 4)
+                Button { j.gravacao = nil } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "record.circle").font(.system(size: 13, weight: .bold)).foregroundStyle(j.gravacao == nil ? .white : Tema.rosa)
+                            .frame(width: 28, height: 28)
+                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(j.gravacao == nil ? Tema.rosa : Tema.rosa.opacity(0.14)))
+                        Text("Gravar").font(.system(size: 14, weight: .semibold)).foregroundStyle(Tema.tinta(esquema))
+                        Spacer()
+                    }
+                    .padding(.horizontal, 6).padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(j.gravacao == nil ? Tema.sutil(esquema) : .clear))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
                 CampoBusca(dica: "Pessoa, unidade ou assunto", texto: $busca)
                 FlowLayout(espaco: 6) {
                     ForEach(Self.filtros, id: \.self) { f in
@@ -48,7 +60,7 @@ struct ReunioesVista: View {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(filtradas) { g in linha(g) }
                         if filtradas.isEmpty {
-                            Text(busca.isEmpty ? "Nada aqui ainda. Grave uma reunião pela lateral." : "Nada com \"\(busca)\".")
+                            Text(busca.isEmpty ? "Nada aqui ainda." : "Nada com \"\(busca)\".")
                                 .font(.system(size: 12)).foregroundStyle(.secondary).padding(.top, 8)
                         }
                     }
@@ -73,13 +85,7 @@ struct ReunioesVista: View {
                 if let b = j.gravacao, let g = r.gravacao(b) {
                     PosReuniaoVista(g: g).id(g.base)
                 } else {
-                    VStack(spacing: 12) {
-                        Vazio(frase: r.lista.isEmpty ? "Ainda não ouvi nada." : "Escolhe um dossiê aí do lado.",
-                              sub: "Tudo que você grava fica aqui, com a ata, o áudio e a transcrição.")
-                            .frame(maxHeight: 220)
-                        BotaoPink(titulo: "Gravar uma reunião agora", primario: true) { GravadorJanela.shared.comecar(tipo: .reuniao) }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    PainelGravar()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -117,16 +123,108 @@ struct ReunioesVista: View {
     }
 }
 
+/// A tela principal: gravar agora (ou o que está gravando), o que espera revisão e o que está sendo processado.
+struct PainelGravar: View {
+    @ObservedObject var r = Reunioes.shared
+    @ObservedObject var g = Gravador.shared
+    @ObservedObject var gj = GravadorJanela.shared
+    @ObservedObject var j = JanelaApp.shared
+    @Environment(\.colorScheme) var esquema
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                Cabecalho(titulo: g.gravando ? (g.pausado ? "Pausado" : "Gravando") : "Gravar",
+                          sub: g.gravando ? "Pode minimizar. Eu continuo ouvindo." : "Eu gravo, transcrevo e monto a ata. Nada vai pro cérebro sem você revisar.")
+                if g.gravando { gravando } else { botoes }
+                let emAndamento = r.lista.filter { r.processando.contains($0.base) }
+                if !emAndamento.isEmpty {
+                    bloco("Trabalhando nisso", emAndamento) { x in
+                        (x.situacao == .transcrevendo ? "transcrevendo" : "montando a ata") + (x.andamento.map { ", " + $0.texto } ?? "")
+                    }
+                }
+                if !r.esperando.isEmpty {
+                    bloco("Esperando sua revisão", r.esperando) { x in "pronta pra revisar, " + Hoje.formatar(x.criada, "dd/MM HH:mm") }
+                }
+            }
+            .padding(.horizontal, 30).padding(.top, 44).padding(.bottom, 26)
+            .frame(maxWidth: 720, alignment: .leading)
+        }
+    }
+
+    var botoes: some View {
+        HStack(spacing: 14) {
+            cartao("Reunião", "Grava a conversa inteira, com pausa e marcação de momentos.", "record.circle", Prefs.shared.atalhoGravar.texto, cheio: true) {
+                gj.comecar(tipo: .reuniao)
+            }
+            cartao("Nota de voz", "Fala rapidinho e eu separo os fatos e as pendências.", "mic.fill", Prefs.shared.atalhoVoz.texto, cheio: false) {
+                gj.comecar(tipo: .voz)
+            }
+        }
+    }
+
+    func cartao(_ titulo: String, _ sub: String, _ icone: String, _ atalho: String, cheio: Bool, _ acao: @escaping () -> Void) -> some View {
+        Button(action: acao) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Image(systemName: icone).font(.system(size: 20, weight: .bold)).foregroundStyle(cheio ? Color.white : Tema.rosa)
+                        .frame(width: 44, height: 44).background(Circle().fill(cheio ? Tema.rosa : Tema.rosa.opacity(0.14)))
+                    Spacer()
+                    Text(atalho).font(.system(size: 12, weight: .semibold, design: .rounded)).foregroundStyle(.secondary)
+                        .padding(.horizontal, 8).padding(.vertical, 3).background(Capsule().fill(Tema.sutil(esquema)))
+                }
+                Text(titulo).font(.system(size: 18, weight: .bold, design: .rounded)).foregroundStyle(Tema.tinta(esquema))
+                Text(sub).font(.system(size: 12.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(18)
+            .frame(maxWidth: .infinity, minHeight: 150, alignment: .topLeading)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Tema.sutil(esquema)))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(cheio ? Tema.rosa.opacity(0.5) : Tema.linha(esquema), lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(Apertar())
+    }
+
+    var gravando: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 16) {
+                Circle().fill(Color.red).frame(width: 12, height: 12).modifier(PulsarSe(ativo: !g.pausado))
+                RelogioGravacao(tamanho: 40).foregroundStyle(Tema.tinta(esquema))
+                Medidor(nivel: g.pausado ? 0 : g.nivel).frame(height: 28)
+            }
+            Text(gj.tipo == .reuniao ? "Reunião" : "Nota de voz").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                BotaoPink(titulo: gj.tipo == .reuniao ? "Parar e montar a ata" : "Parar e separar", primario: true) { gj.alternar() }
+                BotaoPink(titulo: g.pausado ? "Retomar" : "Pausar") { g.alternarPausa() }
+                BotaoPink(titulo: "Marcar momento") { gj.marcar() }
+                BotaoPink(titulo: "Abrir o gravador") { gj.mostrar() }
+            }
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Tema.rosa.opacity(0.08)))
+    }
+
+    func bloco(_ titulo: String, _ lista: [Gravacao], _ sub: @escaping (Gravacao) -> String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Rotulo(t: titulo, n: lista.count).padding(.leading, 8)
+            ForEach(lista) { x in
+                Button { j.gravacao = x.base } label: {
+                    Linha(letra: x.ehReuniao ? "R" : "V", titulo: x.nomeVisivel, sub: sub(x), atencao: x.situacao == .esperando)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
 /// A tela de depois da reunião: ata pra revisar, momentos marcados, perguntas, rascunho pros participantes e a transcrição.
 struct PosReuniaoVista: View {
     var g: Gravacao
     @ObservedObject var r = Reunioes.shared
     @ObservedObject var tocador = Tocador.shared
     @State private var titulo = ""
-    @State private var pergunta = ""
-    @State private var resposta = ""
     @State private var ajuste = ""
-    @State private var resumo = ""
     @State private var ocupado = ""
     @State private var confirmar = ""
     @State private var mostrarTranscricao = false
@@ -148,7 +246,6 @@ struct PosReuniaoVista: View {
                 if let rev = r.revisao(g) {
                     revisao(rev).transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
                 }
-                if g.temTranscricao && g.situacao != .transcrevendo { perguntas }
                 if g.temTranscricao { transcricao }
             }
             .padding(.horizontal, 28).padding(.top, 44).padding(.bottom, 26)
@@ -246,7 +343,7 @@ struct PosReuniaoVista: View {
     /// Transcrevendo ou montando: o Pink trabalhando, a barra de verdade e quanto falta.
     var processandoVista: some View {
         HStack(spacing: 14) {
-            PinkDesenho(fase: g.situacao == .transcrevendo ? .transcrevendo : .ata).frame(width: 64, height: 58)
+            PinkDesenho(fase: g.situacao == .transcrevendo ? .transcrevendo : .ata, animado: JanelaApp.shared.visivel).frame(width: 64, height: 58)
             VStack(alignment: .leading, spacing: 6) {
                 Text(g.situacao == .transcrevendo ? "Transcrevendo \(g.duracao > 0 ? tempoTexto(g.duracao) + " de áudio" : "o áudio")" : "Montando a ata")
                     .font(.system(size: 14, weight: .semibold, design: .rounded))
@@ -305,36 +402,10 @@ struct PosReuniaoVista: View {
     func revisao(_ rev: Revisao) -> some View {
         Cartao(titulo: rev.ata != nil ? "Ata e itens, nada gravado ainda" : "Itens, nada gravado ainda") {
             CartaoRevisao(r: rev, modo: g.ehReuniao ? .reuniao : .voz,
-                          aoGravar: { Task { _ = await r.gravar(g); Companheiro.shared.alimentar() } },
+                          aoGravar: { Task { _ = await r.gravar(g) } },
                           aoDescartar: { r.descartarRevisao(g) })
             if rev.ata != nil {
                 CampoPedido(dica: "Pede um ajuste: mais curta, tira a decisão 3...", texto: $ajuste, botao: "Ajustar", ocupado: ocupado == "ajuste", acao: ajustar)
-            }
-        }
-    }
-
-    var perguntas: some View {
-        Cartao(titulo: "Pergunta pra essa gravação") {
-            CampoPedido(dica: "Quanto ficou o ITBI? Quem ficou de mandar o quê?", texto: $pergunta, botao: "Perguntar", ocupado: ocupado == "pergunta", acao: perguntar)
-            if !resposta.isEmpty {
-                HStack(alignment: .top, spacing: 10) {
-                    PinkDesenho(fase: .parado, animado: false).frame(width: 30, height: 27)
-                    textoMD(resposta).font(.system(size: 13)).lineSpacing(2).textSelection(.enabled)
-                }
-            }
-            HStack(spacing: 8) {
-                BotaoPink(titulo: "Rascunho de resumo pros participantes") { rascunho() }.disabled(!ocupado.isEmpty)
-                if ocupado == "resumo" { ProgressView().controlSize(.small) }
-                Spacer()
-                if !resumo.isEmpty {
-                    BotaoPink(titulo: "Copiar", primario: true) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(resumo, forType: .string) }
-                }
-            }
-            if !resumo.isEmpty {
-                TextEditor(text: $resumo).font(.system(size: 13)).frame(minHeight: 90)
-                    .scrollContentBackground(.hidden).padding(6)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Tema.fundo(esquema)))
-                Text("Só um rascunho. Eu nunca mando nada, quem manda é você.").font(.system(size: 11)).foregroundStyle(.secondary)
             }
         }
     }
@@ -363,23 +434,6 @@ struct PosReuniaoVista: View {
     }
 
     // MARK: ações
-
-    func perguntar() {
-        let q = pergunta
-        ocupado = "pergunta"
-        Task {
-            defer { ocupado = "" }
-            resposta = (try? await r.perguntar(g, q)) ?? "Não consegui responder agora."
-        }
-    }
-
-    func rascunho() {
-        ocupado = "resumo"
-        Task {
-            defer { ocupado = "" }
-            resumo = (try? await r.rascunhoResumo(g)) ?? ""
-        }
-    }
 
     func ajustar() {
         let p = ajuste
