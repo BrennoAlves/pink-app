@@ -41,7 +41,7 @@ final class GravadorJanela: ObservableObject {
 
     func mostrar() {
         if janela == nil {
-            let p = GravadorPainel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 520),
+            let p = GravadorPainel(contentRect: NSRect(x: 0, y: 0, width: 296, height: 480),
                                    styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView], backing: .buffered, defer: false)
             p.isFloatingPanel = true
             p.level = .floating
@@ -80,6 +80,12 @@ final class GravadorJanela: ObservableObject {
     }
 
     func alternarJanela() { visivel ? esconder() : mostrar() }
+
+    /// Canal 1 reunião, canal 2 nota de voz. Gravando não troca.
+    func trocarCanal() {
+        guard !gravador.gravando else { return }
+        tipo = tipo == .reuniao ? .voz : .reuniao
+    }
 
     /// A janela acompanha a altura do conteúdo, presa pelo topo.
     func ajustar(_ h: CGFloat) {
@@ -161,317 +167,330 @@ final class GravadorJanela: ObservableObject {
     }
 }
 
-/// O gravador com cara de walkie-talkie: antena, botão de canal (reunião ou voz), luz, grade do alto-falante
-/// com o Pink colado de adesivo, visor de LCD, o botão grande de falar e os botões de borracha.
-/// Embaixo, um bloquinho preso no aparelho pras anotações, o tipo de reunião e como encerrar.
+/// As cores do rádio. Tudo chapado, no mesmo traço do desenho do Pink.
+struct PeleRadio {
+    var corpo: Color, lado: Color, fenda: Color, detalhe: Color, ponta: Color
+    var tecla: Color, teclaLado: Color, teclaTinta: Color
+    var falar: Color, falarLado: Color, falarTinta: Color
+    var marca: Color
+
+    static let rosa = PeleRadio(corpo: Color(hex: 0xef6f93), lado: Color(hex: 0xc64d72), fenda: Color(hex: 0xc64d72),
+                                detalhe: Color(hex: 0x3a2a30), ponta: Color(hex: 0xfbf8f5),
+                                tecla: Color(hex: 0xf7bccb), teclaLado: Color(hex: 0xc64d72), teclaTinta: Color(hex: 0x7a2c45),
+                                falar: Color(hex: 0xfbf8f5), falarLado: Color(hex: 0xc64d72), falarTinta: Color(hex: 0xe0233f),
+                                marca: Color.white.opacity(0.92))
+    static let preto = PeleRadio(corpo: Color(hex: 0x2b282e), lado: Color(hex: 0x121114), fenda: Color(hex: 0x121114),
+                                 detalhe: Color(hex: 0x46424b), ponta: Color(hex: 0xef6f93),
+                                 tecla: Color(hex: 0x46424b), teclaLado: Color(hex: 0x121114), teclaTinta: Color.white.opacity(0.9),
+                                 falar: Color(hex: 0xef6f93), falarLado: Color(hex: 0xa63b5c), falarTinta: .white,
+                                 marca: Color.white.opacity(0.4))
+    static let creme = PeleRadio(corpo: Color(hex: 0xf7f3ef), lado: Color(hex: 0xcfc3ba), fenda: Color(hex: 0xd6cbc3), 
+                                 detalhe: Color(hex: 0x3a2a30), ponta: Color(hex: 0xef6f93),
+                                 tecla: Color(hex: 0xf7bccb), teclaLado: Color(hex: 0xd98aa2), teclaTinta: Color(hex: 0x7a2c45),
+                                 falar: Color(hex: 0xef6f93), falarLado: Color(hex: 0xb9456a), falarTinta: .white,
+                                 marca: Color(hex: 0x3a2a30).opacity(0.55))
+
+    static func nome(_ n: String) -> PeleRadio { n == "preto" ? .preto : (n == "creme" ? .creme : .rosa) }
+}
+
+/// Tecla de brinquedo: tem lateral e afunda quando aperta.
+struct Tecla<F: InsettableShape>: ButtonStyle {
+    var forma: F
+    var cor: Color
+    var lado: Color
+    var altura: CGFloat = 5
+    func makeBody(configuration: Configuration) -> some View {
+        let ap = configuration.isPressed
+        configuration.label
+            .background(forma.fill(cor))
+            .offset(y: ap ? altura - 1 : 0)
+            .background(forma.fill(lado).offset(y: altura))
+            .padding(.bottom, altura)
+            .animation(.easeOut(duration: 0.07), value: ap)
+    }
+}
+
+/// O gravador é um walkie-talkie de brinquedo do Pink: ele em cima, antena, botão de canal,
+/// alto-falante, visor e a tecla grande de falar. O bloquinho de anotações sai por baixo.
 struct GravadorVista: View {
+    var pele: PeleRadio? = nil
     @ObservedObject var c = GravadorJanela.shared
     @ObservedObject var g = Gravador.shared
     @ObservedObject var estado = Estado.shared
+    @ObservedObject var prefs = Prefs.shared
 
-    static let plastico = Color(hex: 0x232126)
-    static let plasticoEscuro = Color(hex: 0x141316)
-    static let lcd = Color(hex: 0xc3d1ab)
-    static let lcdTinta = Color(hex: 0x1d2816)
+    var p: PeleRadio { pele ?? PeleRadio.nome(prefs.corRadio) }
+    static let largura: CGFloat = 252
+    static let visorFundo = Color(hex: 0x17151a)
+    static let papel = Color(hex: 0xfffdf8)
+    static let tintaPapel = Color(hex: 0x2a2520)
 
     var body: some View {
         VStack(spacing: 0) {
-            topo
-            corpo
-            if mostrarBloco { bloco.padding(.horizontal, 22).padding(.top, -10).zIndex(-1) }
+            emCima.zIndex(0)
+            corpo.zIndex(1)
+            if mostrarBloco { bloco.padding(.horizontal, 14).padding(.top, -16).zIndex(0) }
         }
-        .frame(width: 300)
-        .padding(.bottom, 14)
+        .frame(width: GravadorVista.largura)
+        .padding(.horizontal, 22).padding(.top, 4).padding(.bottom, 30)
         .fixedSize(horizontal: false, vertical: true)
         .background(GeometryReader { geo in Color.clear.preference(key: AlturaChave.self, value: geo.size.height) })
         .onPreferenceChange(AlturaChave.self) { h in c.ajustar(h) }
         .frame(maxHeight: .infinity, alignment: .top)
-        .environment(\.colorScheme, .dark)
     }
 
-    var mostrarBloco: Bool { c.tipo == .reuniao || g.gravando || !c.anotacoes.isEmpty || c.erro != nil }
+    var mostrarBloco: Bool { c.anotando || g.gravando || c.erro != nil }
 
-    // MARK: antena e botão de canal
+    // MARK: em cima do rádio: antena, o Pink e o botão de canal
 
-    var topo: some View {
-        HStack(alignment: .bottom) {
-            // antena
-            VStack(spacing: 0) {
-                Capsule().fill(Tema.rosa).frame(width: 13, height: 16)
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(LinearGradient(colors: [Color(hex: 0x3a373e), GravadorVista.plasticoEscuro], startPoint: .leading, endPoint: .trailing))
-                    .frame(width: 11, height: 46)
+    var emCima: some View {
+        ZStack(alignment: .bottom) {
+            HStack(alignment: .bottom) {
+                antena
+                Spacer()
+                botaoCanal
             }
-            .padding(.leading, 46)
-            Spacer()
-            // botão de canal: troca entre reunião e nota de voz
-            Button { if !g.gravando { c.tipo = c.tipo == .reuniao ? .voz : .reuniao } } label: {
-                ZStack {
-                    Circle().fill(LinearGradient(colors: [Color(hex: 0x4a464f), GravadorVista.plasticoEscuro], startPoint: .top, endPoint: .bottom))
-                    ForEach(0..<12, id: \.self) { i in
-                        Capsule().fill(Color.black.opacity(0.45)).frame(width: 1.6, height: 5)
-                            .offset(y: -12).rotationEffect(.degrees(Double(i) * 30))
-                    }
-                    Capsule().fill(Tema.rosa).frame(width: 2.5, height: 8).offset(y: -6)
-                        .rotationEffect(.degrees(c.tipo == .reuniao ? -40 : 40))
-                        .animation(.spring(response: 0.3, dampingFraction: 0.6), value: c.tipo)
-                }
-                .frame(width: 32, height: 32)
-            }
-            .buttonStyle(Apertar())
-            .disabled(g.gravando)
-            .help(g.gravando ? "Gravando no canal \(c.tipo.nome.lowercased())" : "Trocar o canal: reunião ou nota de voz")
-            .padding(.trailing, 44).padding(.bottom, -4)
+            .padding(.leading, 26).padding(.trailing, 24)
+            // o Pink debruçado atrás do rádio; o corpo do aparelho cobre os pés
+            PinkDesenho(fase: g.gravando && !g.pausado ? .gravando : .parado, animado: c.visivel)
+                .frame(width: 118, height: 107)
+                .offset(x: -14, y: 17)
         }
-        .frame(height: 62)
+        .frame(height: 100)
+    }
+
+    var antena: some View {
+        VStack(spacing: 0) {
+            Circle().fill(p.ponta).frame(width: 15, height: 15).padding(.bottom, -3).zIndex(1)
+            Capsule().fill(p.detalhe).frame(width: 10, height: 62)
+            UnevenRoundedRectangle(topLeadingRadius: 4, topTrailingRadius: 4).fill(p.detalhe).frame(width: 20, height: 9)
+        }
+    }
+
+    /// Botão de canal visto de lado: o pino vai pra esquerda (reunião) ou pra direita (voz).
+    var botaoCanal: some View {
+        Button { c.trocarCanal() } label: {
+            UnevenRoundedRectangle(topLeadingRadius: 6, topTrailingRadius: 6).fill(p.detalhe)
+                .frame(width: 40, height: 17)
+                .overlay {
+                    Capsule().fill(p.ponta).frame(width: 12, height: 6)
+                        .offset(x: c.tipo == .reuniao ? -9 : 9)
+                        .animation(.spring(response: 0.28, dampingFraction: 0.6), value: c.tipo)
+                }
+                .contentShape(Rectangle().inset(by: -8))
+        }
+        .buttonStyle(.plain)
+        .help(g.gravando ? "Gravando no canal \(c.tipo.nome.lowercased())" : "Trocar o canal: reunião ou nota de voz")
     }
 
     // MARK: o aparelho
 
     var corpo: some View {
-        VStack(spacing: 14) {
-            HStack(alignment: .center) {
+        VStack(spacing: 13) {
+            HStack(spacing: 7) {
                 luz
-                Text("PINK").font(.system(size: 12, weight: .black, design: .rounded)).tracking(3)
-                    .foregroundStyle(Color.white.opacity(0.28))
+                Text("PINK").font(.system(size: 13, weight: .black, design: .rounded)).tracking(2.5).foregroundStyle(p.marca)
                 Spacer()
-                Button { c.esconder() } label: {
-                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold)).foregroundStyle(.white.opacity(0.55))
-                        .frame(width: 22, height: 22).background(Circle().fill(Color.white.opacity(0.08)))
-                }
-                .buttonStyle(Apertar()).help("Minimiza. A gravação continua e a ilha mostra lá em cima. (esc)")
+                miudo("square.and.pencil", "Anotações, título e tipo de reunião") { c.anotando.toggle() }
+                miudo("chevron.down", "Minimiza. A gravação continua. (esc)") { c.esconder() }
             }
-            grade
-            visor
-            falar
-            botoesBorracha
-        }
-        .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 20)
-        .background(
-            RoundedRectangle(cornerRadius: 34, style: .continuous)
-                .fill(LinearGradient(colors: [GravadorVista.plastico, GravadorVista.plasticoEscuro], startPoint: .top, endPoint: .bottom))
-                .overlay(RoundedRectangle(cornerRadius: 34, style: .continuous)
-                    .strokeBorder(LinearGradient(colors: [Color.white.opacity(0.16), Color.white.opacity(0.02)], startPoint: .top, endPoint: .bottom), lineWidth: 1.2))
-                .shadow(color: .black.opacity(0.45), radius: 14, y: 8)
-        )
-        .overlay(alignment: .leading) {
-            // botão lateral de falar, como nos rádios de verdade
-            RoundedRectangle(cornerRadius: 3).fill(Tema.rosa.opacity(0.85)).frame(width: 5, height: 58).offset(x: -3, y: -40)
-        }
-        .padding(.horizontal, 12)
-    }
-
-    /// Verde parado, vermelho piscando gravando, amarelo em pausa.
-    var luz: some View {
-        let cor: Color = g.gravando ? (g.pausado ? .yellow : .red) : Color(hex: 0x5fd068)
-        return Circle().fill(cor).frame(width: 9, height: 9)
-            .shadow(color: cor.opacity(0.9), radius: 4)
-            .modifier(PulsarSe(ativo: g.gravando && !g.pausado))
-            .help(g.gravando ? (g.pausado ? "Pausado" : "Gravando") : "Pronto")
-    }
-
-    /// Grade do alto-falante com o Pink colado de adesivo.
-    var grade: some View {
-        ZStack(alignment: .topTrailing) {
-            Canvas { ctx, tam in
-                let passo: CGFloat = 9
-                var y: CGFloat = 5
-                var linha = 0
-                while y < tam.height - 3 {
-                    var x: CGFloat = 5 + (linha % 2 == 0 ? 0 : passo / 2)
-                    while x < tam.width - 3 {
-                        ctx.fill(Path(ellipseIn: CGRect(x: x - 2, y: y - 2, width: 4, height: 4)), with: .color(.black.opacity(0.75)))
-                        x += passo
+            // furinhos do alto-falante, em fileiras desencontradas
+            VStack(spacing: 4) {
+                ForEach(0..<3, id: \.self) { l in
+                    HStack(spacing: 0) {
+                        ForEach(0..<(l == 1 ? 15 : 16), id: \.self) { i in
+                            if i > 0 { Spacer(minLength: 0) }
+                            Circle().fill(p.fenda).frame(width: 6, height: 6)
+                        }
                     }
-                    y += passo * 0.86
-                    linha += 1
+                    .padding(.horizontal, l == 1 ? 9 : 2)
                 }
             }
-            .frame(height: 74)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.05)))
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            ZStack {
-                Circle().fill(Color(hex: 0xfbf8f5)).frame(width: 64, height: 64)
-                    .overlay(Circle().strokeBorder(Tema.rosa, lineWidth: 2.5))
-                    .shadow(color: .black.opacity(0.35), radius: 3, y: 2)
-                PinkDesenho(fase: g.gravando && !g.pausado ? .gravando : .parado, animado: c.visivel)
-                    .frame(width: 52, height: 47).offset(y: 2)
-            }
-            .rotationEffect(.degrees(-9))
-            .offset(x: 6, y: -10)
+            visor
+            teclas
         }
+        .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 16)
+        .background(RoundedRectangle(cornerRadius: 30, style: .continuous).fill(p.corpo))
+        .background(RoundedRectangle(cornerRadius: 30, style: .continuous).fill(p.lado).offset(y: 7)
+            .shadow(color: .black.opacity(0.32), radius: 13, y: 9))
+        .padding(.bottom, 7)
     }
 
-    // MARK: visor de LCD
+    /// Verde pronto, vermelho piscando gravando, amarelo em pausa.
+    var luz: some View {
+        let cor: Color = g.gravando ? (g.pausado ? Color(hex: 0xffc83d) : Color(hex: 0xe0233f)) : Color(hex: 0x62d26f)
+        return Circle().fill(cor).frame(width: 9, height: 9)
+            .overlay(Circle().strokeBorder(Color.black.opacity(0.18), lineWidth: 1))
+            .modifier(PulsarSe(ativo: g.gravando && !g.pausado))
+    }
+
+    func miudo(_ icone: String, _ ajuda: String, _ acao: @escaping () -> Void) -> some View {
+        Button(action: acao) {
+            Image(systemName: icone).font(.system(size: 10, weight: .heavy)).foregroundStyle(p.marca)
+                .frame(width: 24, height: 24).background(Circle().fill(Color.black.opacity(0.12)))
+        }
+        .buttonStyle(Apertar()).help(ajuda)
+    }
+
+    // MARK: visor
 
     var visor: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack {
-                Text(c.tipo == .reuniao ? "CH1 REUNIÃO" : "CH2 VOZ")
-                Spacer()
-                Text(g.gravando ? (g.pausado ? "PAUSA" : "● REC") : "PRONTO")
-                if !g.marcas.isEmpty { Text("★\(g.marcas.count)") }
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                Button { c.trocarCanal() } label: {
+                    Text(c.tipo == .reuniao ? "CH1 REUNIÃO" : "CH2 VOZ")
+                        .font(.system(size: 9.5, weight: .heavy, design: .rounded)).tracking(0.8).foregroundStyle(Tema.rosa)
+                        .padding(.horizontal, 7).padding(.vertical, 3).background(Capsule().fill(Tema.rosa.opacity(0.17)))
+                }
+                .buttonStyle(.plain)
+                Spacer(minLength: 0)
+                if !g.marcas.isEmpty {
+                    Label("\(g.marcas.count)", systemImage: "star.fill").labelStyle(.titleAndIcon)
+                        .font(.system(size: 9.5, weight: .heavy, design: .rounded)).foregroundStyle(.white.opacity(0.6))
+                }
+                situacao
             }
-            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-            HStack(alignment: .lastTextBaseline, spacing: 10) {
+            HStack(alignment: .center, spacing: 10) {
                 TimelineView(.periodic(from: .now, by: 0.5)) { _ in
-                    Text(tempoTexto(g.tempo)).font(.system(size: 32, weight: .semibold, design: .monospaced))
-                        .opacity(g.gravando ? 1 : 0.35)
+                    Text(tempoTexto(g.tempo)).font(.system(size: 34, weight: .bold, design: .rounded)).monospacedDigit()
+                        .foregroundStyle(.white.opacity(g.gravando ? 1 : 0.28))
                 }
                 Spacer(minLength: 0)
-                segmentos
+                Medidor(nivel: g.gravando && !g.pausado ? g.nivel : 0).frame(width: 78, height: 26)
             }
-            Text(fala).font(.system(size: 11, weight: .medium, design: .monospaced)).lineLimit(1).truncationMode(.tail)
-                .opacity(0.8)
+            Text(fala).font(.system(size: 12, weight: .medium, design: .rounded)).foregroundStyle(.white.opacity(0.72))
+                .lineLimit(1).truncationMode(.tail)
         }
-        .foregroundStyle(GravadorVista.lcdTinta)
-        .padding(.horizontal, 12).padding(.vertical, 9)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous).fill(GravadorVista.lcd)
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.black.opacity(0.35), lineWidth: 2))
-                .shadow(color: GravadorVista.lcd.opacity(g.gravando ? 0.35 : 0), radius: 8)
-        )
-        .padding(4)
-        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.black.opacity(0.55)))
+        .padding(.horizontal, 13).padding(.vertical, 11)
+        .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(GravadorVista.visorFundo))
+    }
+
+    @ViewBuilder var situacao: some View {
+        let fonte = Font.system(size: 9.5, weight: .heavy, design: .rounded)
+        if g.gravando && !g.pausado {
+            HStack(spacing: 4) {
+                Circle().fill(Color(hex: 0xff4d5e)).frame(width: 6, height: 6).modifier(Pulsar())
+                Text("REC").font(fonte).tracking(0.8).foregroundStyle(Color(hex: 0xff4d5e))
+            }
+        } else if g.gravando {
+            Text("PAUSA").font(fonte).tracking(0.8).foregroundStyle(Color(hex: 0xffc83d))
+        } else {
+            Text("PRONTO").font(fonte).tracking(0.8).foregroundStyle(.white.opacity(0.32))
+        }
     }
 
     var fala: String {
         if c.parando { return "Guardando a fita..." }
-        if g.gravando { return g.pausado ? "Ninguém tá ouvindo." : estado.fala }
-        return c.tipo == .reuniao ? "Aperta e eu monto a ata." : "Fala que eu anoto."
+        if g.gravando { return g.pausado ? "Pausado. Ninguém tá ouvindo." : estado.fala }
+        return c.tipo == .reuniao ? "Aperta que eu monto a ata." : "Fala que eu anoto."
     }
 
-    /// Nível do som em barrinhas, como num rádio.
-    var segmentos: some View {
-        let n = 10
-        let aceso = g.gravando && !g.pausado ? Int((Double(g.nivel) * Double(n)).rounded()) : 0
-        return HStack(alignment: .bottom, spacing: 2) {
-            ForEach(0..<n, id: \.self) { i in
-                RoundedRectangle(cornerRadius: 1).fill(GravadorVista.lcdTinta.opacity(i < aceso ? 0.9 : 0.15))
-                    .frame(width: 4, height: 6 + CGFloat(i) * 1.6)
-            }
-        }
-    }
+    // MARK: teclas
 
-    // MARK: botão grande de falar
-
-    var falar: some View {
-        Button { c.alternar() } label: {
-            HStack(spacing: 10) {
-                if c.parando { ProgressView().controlSize(.small).tint(.white) }
-                else if g.gravando { RoundedRectangle(cornerRadius: 3).fill(.white).frame(width: 14, height: 14) }
-                else { Image(systemName: "mic.fill").font(.system(size: 17, weight: .bold)) }
-                Text(g.gravando ? (c.tipo == .reuniao ? "PARAR E MONTAR A ATA" : "PARAR E SEPARAR") : "APERTA E FALA")
-                    .font(.system(size: 13, weight: .heavy, design: .rounded)).tracking(0.6)
-            }
-            .foregroundStyle(.white)
-            .frame(maxWidth: .infinity).frame(height: 58)
-            .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(LinearGradient(colors: g.gravando ? [Color(hex: 0xf0454f), Color(hex: 0xb8202b)] : [Color(hex: 0xf48aa7), Tema.rosa],
-                                         startPoint: .top, endPoint: .bottom))
-                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.25), lineWidth: 1))
-                    .shadow(color: (g.gravando ? Color.red : Tema.rosa).opacity(0.45), radius: 8, y: 3)
-            )
-        }
-        .buttonStyle(Apertar())
-        .disabled(c.parando)
-        .keyboardShortcut(.return, modifiers: .command)
-        .help(g.gravando ? "Parar e mandar pra revisão (⌘↩)" : "Gravar (⌘↩)")
-    }
-
-    // MARK: botões de borracha
-
-    var botoesBorracha: some View {
-        HStack(spacing: 0) {
-            borracha(g.pausado ? "play.fill" : "pause.fill", g.pausado ? "VOLTA" : "PAUSA", ativo: g.gravando) { g.alternarPausa() }
+    var teclas: some View {
+        HStack(alignment: .center, spacing: 18) {
+            pequena(g.pausado ? "play.fill" : "pause.fill", g.pausado ? "Retomar (⌘P)" : "Pausar (⌘P)") { g.alternarPausa() }
                 .keyboardShortcut("p", modifiers: .command)
-            Spacer()
-            borracha("star.fill", "MARCA", ativo: g.gravando) { c.marcar() }
-                .keyboardShortcut("m", modifiers: .command)
-            Spacer()
-            borracha("square.and.pencil", "NOTAS", ativo: true) { c.anotando.toggle() }
-        }
-        .padding(.horizontal, 14)
-    }
-
-    func borracha(_ icone: String, _ rotulo: String, ativo: Bool, _ acao: @escaping () -> Void) -> some View {
-        Button(action: acao) {
-            VStack(spacing: 4) {
-                Image(systemName: icone).font(.system(size: 12, weight: .bold)).foregroundStyle(.white.opacity(ativo ? 0.85 : 0.3))
-                    .frame(width: 40, height: 30)
-                    .background(Capsule().fill(LinearGradient(colors: [Color(hex: 0x3b3840), Color(hex: 0x1c1b1f)], startPoint: .top, endPoint: .bottom))
-                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.1), lineWidth: 1)))
-                Text(rotulo).font(.system(size: 8.5, weight: .heavy, design: .rounded)).tracking(1).foregroundStyle(.white.opacity(0.35))
+            Button { c.alternar() } label: {
+                Group {
+                    if c.parando { ProgressView().controlSize(.small) }
+                    else if g.gravando { RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.white).frame(width: 24, height: 24) }
+                    else { Image(systemName: "mic.fill").font(.system(size: 30, weight: .bold)).foregroundStyle(p.falarTinta) }
+                }
+                .frame(width: 84, height: 84)
             }
+            .buttonStyle(Tecla(forma: Circle(), cor: g.gravando ? Color(hex: 0xe0233f) : p.falar,
+                               lado: g.gravando ? Color(hex: 0x9c1429) : p.falarLado, altura: 6))
+            .disabled(c.parando)
+            .keyboardShortcut(.return, modifiers: .command)
+            .help(g.gravando ? (c.tipo == .reuniao ? "Parar e montar a ata (⌘↩)" : "Parar e separar os itens (⌘↩)") : "Gravar (⌘↩)")
+            pequena("star.fill", "Marcar esse momento (⌘M)") { c.marcar() }
+                .keyboardShortcut("m", modifiers: .command)
         }
-        .buttonStyle(Apertar())
-        .disabled(!ativo)
+        .padding(.top, 3)
     }
 
-    // MARK: o bloquinho preso embaixo
+    func pequena(_ icone: String, _ ajuda: String, _ acao: @escaping () -> Void) -> some View {
+        Button(action: acao) {
+            Image(systemName: icone).font(.system(size: 15, weight: .bold)).foregroundStyle(p.teclaTinta)
+                .frame(width: 46, height: 46)
+        }
+        .buttonStyle(Tecla(forma: Circle(), cor: p.tecla, lado: p.teclaLado, altura: 4))
+        .disabled(!g.gravando)
+        .opacity(g.gravando ? 1 : 0.55)
+        .help(ajuda)
+    }
+
+    // MARK: o bloquinho que sai por baixo
 
     var bloco: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 9) {
             TextField(c.tipo == .reuniao ? "Título da reunião" : "Do que é essa nota", text: $c.titulo)
-                .textFieldStyle(.plain).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color(hex: 0x2a2520))
-            if c.tipo == .reuniao && !g.gravando || c.tipo == .reuniao && c.anotando {
-                FlowLayout(espaco: 5) {
-                    ForEach(ModeloReuniao.allCases) { m in
-                        Button { c.modelo = m.rawValue } label: {
-                            Text(m.rawValue).font(.system(size: 11, weight: .medium))
-                                .padding(.horizontal, 8).padding(.vertical, 3)
-                                .background(Capsule().fill(c.modelo == m.rawValue ? Tema.rosa : Color.black.opacity(0.07)))
-                                .foregroundStyle(c.modelo == m.rawValue ? Color.white : Color(hex: 0x2a2520).opacity(0.8))
-                        }
-                        .buttonStyle(Apertar())
+                .textFieldStyle(.plain).font(.system(size: 14, weight: .bold, design: .rounded))
+            if c.tipo == .reuniao {
+                Menu {
+                    ForEach(ModeloReuniao.allCases) { m in Button(m.rawValue) { c.modelo = m.rawValue } }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(c.modelo).font(.system(size: 10.5, weight: .bold, design: .rounded))
+                        Image(systemName: "chevron.down").font(.system(size: 7.5, weight: .heavy))
                     }
+                    .foregroundStyle(.white).padding(.horizontal, 9).padding(.vertical, 4)
+                    .background(Capsule().fill(Tema.rosa))
                 }
+                .menuStyle(.button).buttonStyle(.plain).fixedSize()
+                .help("Que reunião é. Muda o que a ata procura.")
             }
             if g.gravando {
                 HStack(spacing: 6) {
-                    TextField("uma palavra pra marcar esse momento", text: $c.textoMarca)
-                        .textFieldStyle(.plain).font(.system(size: 12)).foregroundStyle(Color(hex: 0x2a2520)).onSubmit { c.marcar() }
-                    if !g.marcas.isEmpty {
-                        Text(g.marcas.suffix(3).map { tempoTexto($0.t) + ($0.texto.isEmpty ? "" : " " + $0.texto) }.joined(separator: " · "))
-                            .font(.system(size: 10.5, weight: .medium)).foregroundStyle(Tema.rosa).lineLimit(1)
-                    }
+                    Image(systemName: "star.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(Tema.rosa)
+                    TextField("marcar esse momento", text: $c.textoMarca)
+                        .textFieldStyle(.plain).font(.system(size: 12)).onSubmit { c.marcar() }
+                }
+                .padding(.horizontal, 9).frame(height: 27)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.black.opacity(0.05)))
+                if !g.marcas.isEmpty {
+                    Text(g.marcas.suffix(4).map { tempoTexto($0.t) + ($0.texto.isEmpty ? "" : " " + $0.texto) }.joined(separator: "  ·  "))
+                        .font(.system(size: 10.5, weight: .semibold, design: .rounded)).foregroundStyle(Tema.rosa).lineLimit(1)
                 }
             }
-            if c.anotando || !c.anotacoes.isEmpty || c.tipo == .reuniao {
-                ZStack(alignment: .topLeading) {
-                    if c.anotacoes.isEmpty {
-                        Text("Minhas anotações...").font(.system(size: 12.5)).foregroundStyle(Color(hex: 0x2a2520).opacity(0.4)).padding(.top, 1)
-                    }
-                    TextEditor(text: $c.anotacoes).font(.system(size: 12.5)).foregroundStyle(Color(hex: 0x2a2520))
-                        .scrollContentBackground(.hidden).frame(minHeight: 46, maxHeight: 110)
+            ZStack(alignment: .topLeading) {
+                if c.anotacoes.isEmpty {
+                    Text("Minhas anotações...").font(.system(size: 12.5)).foregroundStyle(GravadorVista.tintaPapel.opacity(0.38))
+                        .padding(.leading, 5).allowsHitTesting(false)
                 }
+                TextEditor(text: $c.anotacoes).font(.system(size: 12.5))
+                    .scrollContentBackground(.hidden).frame(minHeight: 40, maxHeight: 110)
             }
-            if let e = c.erro { Text(e).font(.system(size: 11.5)).foregroundStyle(.red) }
+            if let e = c.erro { Text(e).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Color(hex: 0xe0233f)) }
             if g.gravando {
-                HStack(spacing: 6) {
-                    Button("Só guardar o áudio") { c.parar(como: .soAudio) }
+                Rectangle().fill(Color.black.opacity(0.07)).frame(height: 1)
+                HStack {
+                    Button("Só guardar o áudio") { c.parar(como: .soAudio) }.foregroundStyle(GravadorVista.tintaPapel.opacity(0.7))
                     Spacer()
                     Button(c.confirmandoDescarte ? "Apagar mesmo?" : "Descartar") { c.descartar() }
-                        .foregroundStyle(c.confirmandoDescarte ? Color.red : Color(hex: 0x2a2520).opacity(0.55))
+                        .foregroundStyle(c.confirmandoDescarte ? Color(hex: 0xe0233f) : GravadorVista.tintaPapel.opacity(0.5))
                 }
-                .buttonStyle(.plain).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Color(hex: 0x2a2520).opacity(0.75))
+                .buttonStyle(.plain).font(.system(size: 11.5, weight: .semibold, design: .rounded))
             }
         }
+        .foregroundStyle(GravadorVista.tintaPapel)
+        .tint(Tema.rosa)
         .environment(\.colorScheme, .light)
-        .padding(.leading, 40).padding(.trailing, 14).padding(.top, 20).padding(.bottom, 12)
-        .background(
-            // papel com pauta, preso por baixo do aparelho
-            // as linhas ficam por cima do papel e são cortadas nele: o papel manda no tamanho
-            RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(hex: 0xfbf6e9))
-                .overlay(alignment: .top) {
-                    VStack(spacing: 19) { ForEach(0..<14, id: \.self) { _ in Rectangle().fill(Color(hex: 0x9ab5d6).opacity(0.25)).frame(height: 1) } }
-                        .padding(.top, 34)
-                }
-                .overlay(alignment: .leading) { Rectangle().fill(Tema.rosa.opacity(0.35)).frame(width: 1).padding(.leading, 30) }
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .shadow(color: .black.opacity(0.3), radius: 6, y: 3)
-        )
+        .padding(.horizontal, 14).padding(.top, 28).padding(.bottom, 13)
+        .background(UnevenRoundedRectangle(bottomLeadingRadius: 18, bottomTrailingRadius: 18, style: .continuous).fill(GravadorVista.papel)
+            .shadow(color: .black.opacity(0.22), radius: 8, y: 5))
+    }
+}
+
+/// As três cores lado a lado, pros testes de foto.
+struct FolhaRadio: View {
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            GravadorVista(pele: .rosa); GravadorVista(pele: .preto); GravadorVista(pele: .creme)
+        }
+        .padding(20)
+        .background(Color(hex: 0x8d8a93))
     }
 }
 

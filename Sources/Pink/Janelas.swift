@@ -146,7 +146,10 @@ struct PreferenciasVista: View {
                 if let erroLogin { Text(erroLogin).font(.caption).foregroundStyle(Tema.rosa) }
                 Toggle("Pink na Dock (desligado, fica só na barra de menu)", isOn: $p.dock)
                     .onChange(of: p.dock) { _, v in NSApp.setActivationPolicy(v ? .regular : .accessory); if !v { NSApp.activate(ignoringOtherApps: true) } }
-                Toggle("Pink na barra do topo (a ilha)", isOn: $p.mostrarIlha)
+                Toggle("Ilha no topo enquanto grava", isOn: $p.mostrarIlha)
+                Picker("Cor do rádio", selection: $p.corRadio) {
+                    Text("Rosa").tag("rosa"); Text("Preto").tag("preto"); Text("Creme").tag("creme")
+                }
             }
             Section("Transcrição e ata") {
                 Picker("Modelo do Whisper", selection: $p.whisper) {

@@ -171,6 +171,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if q["expandir"] == "1" && !Ilha.shared.expandida { Ilha.shared.clicar() }
             if q["expandir"] == "0" && Ilha.shared.expandida { Ilha.shared.clicar() }
             if let h = q["hover"] { Ilha.shared.hover = h == "1" }
+        case "folha-radio":
+            let r = ImageRenderer(content: FolhaRadio())
+            r.scale = 2
+            if let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
+                try? rep.representation(using: .png, properties: [:])?.write(to: AppDelegate.saidaDeTeste(q["saida"], padrao: "folha-radio.png"))
+            }
         case "gravador":
             // mostra o gravador; gravar=1 grava de verdade e descartar=1 apaga o que gravou (pra fotografar os estados)
             let gj = GravadorJanela.shared

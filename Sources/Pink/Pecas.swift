@@ -265,12 +265,14 @@ struct Medidor: View {
     }
 }
 
+/// Pisca devagar. Calculado pelo relógio (e não por animação implícita) pra não sair do lugar
+/// quando a janela muda de tamanho no mesmo instante em que ele aparece.
 struct Pulsar: ViewModifier {
-    @State private var on = false
     func body(content: Content) -> some View {
-        content.opacity(on ? 0.25 : 1).scaleEffect(on ? 0.8 : 1.1)
-            .animation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true), value: on)
-            .onAppear { on = true }
+        TimelineView(.animation(minimumInterval: 1.0 / 15)) { ctx in
+            let k = (sin(ctx.date.timeIntervalSinceReferenceDate * .pi / 0.7) + 1) / 2
+            content.opacity(1 - 0.75 * k).scaleEffect(1.1 - 0.3 * k)
+        }
     }
 }
 

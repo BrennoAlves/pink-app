@@ -86,6 +86,8 @@ final class Prefs: ObservableObject {
     @Published var atalhoVoz: Atalho { didSet { salvar(atalhoVoz, "atalhoVoz"); NotificationCenter.default.post(name: .atalhosMudaram, object: nil) } }
     /// Pink fixo na Dock (app normal), além do ícone na barra de menu.
     @Published var dock: Bool { didSet { d.set(dock, forKey: "dock") } }
+    /// Cor do walkie-talkie: rosa, preto ou creme.
+    @Published var corRadio: String { didSet { d.set(corRadio, forKey: "corRadio") } }
     /// Nomes que o whisper erra, separados por vírgula (Joana, Torre A 505, Horizonte...).
     @Published var dicionario: String { didSet { d.set(dicionario, forKey: "dicionario") } }
     /// Perguntar se grava quando o Meet, Teams ou Zoom liga o microfone.
@@ -104,6 +106,7 @@ final class Prefs: ObservableObject {
         atalhoGravar = Prefs.ler(d, "atalhoGravar") ?? .gravar
         atalhoVoz = Prefs.ler(d, "atalhoVoz") ?? .voz
         dock = d.object(forKey: "dock") as? Bool ?? true
+        corRadio = d.string(forKey: "corRadio") ?? "rosa"
         dicionario = d.string(forKey: "dicionario") ?? ""
         perguntarChamada = d.object(forKey: "perguntarChamada") as? Bool ?? true
         modeloIA = d.string(forKey: "modeloIA") ?? "sonnet"
