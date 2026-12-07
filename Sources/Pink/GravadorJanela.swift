@@ -190,7 +190,7 @@ struct PeleRadio {
                                  falar: Color(hex: 0xef6f93), falarLado: Color(hex: 0xb9456a), falarTinta: .white,
                                  marca: Color(hex: 0x3a2a30).opacity(0.55))
 
-    static func nome(_ n: String) -> PeleRadio { n == "preto" ? .preto : (n == "creme" ? .creme : .rosa) }
+    static func nome(_ n: String) -> PeleRadio { n == "rosa" ? .rosa : (n == "creme" ? .creme : .preto) }
 }
 
 /// Tecla de brinquedo: tem lateral e afunda quando aperta.

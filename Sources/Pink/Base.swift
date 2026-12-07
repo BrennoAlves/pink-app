@@ -106,7 +106,7 @@ final class Prefs: ObservableObject {
         atalhoGravar = Prefs.ler(d, "atalhoGravar") ?? .gravar
         atalhoVoz = Prefs.ler(d, "atalhoVoz") ?? .voz
         dock = d.object(forKey: "dock") as? Bool ?? true
-        corRadio = d.string(forKey: "corRadio") ?? "rosa"
+        corRadio = d.string(forKey: "corRadio") ?? "preto"
         dicionario = d.string(forKey: "dicionario") ?? ""
         perguntarChamada = d.object(forKey: "perguntarChamada") as? Bool ?? true
         modeloIA = d.string(forKey: "modeloIA") ?? "sonnet"
