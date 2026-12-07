@@ -174,6 +174,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case "gravador":
             // mostra o gravador; gravar=1 grava de verdade e descartar=1 apaga o que gravou (pra fotografar os estados)
             let gj = GravadorJanela.shared
+            if let t = q["tipo"], q["gravar"] != "1" { gj.tipo = t == "voz" ? .voz : .reuniao }
             if q["gravar"] == "1" { gj.comecar(tipo: q["tipo"] == "voz" ? .voz : .reuniao) } else { gj.mostrar() }
             if q["marcar"] == "1" { gj.textoMarca = "valor"; gj.marcar() }
             if q["minimizar"] == "1" { gj.esconder() }
