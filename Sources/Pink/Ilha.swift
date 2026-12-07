@@ -52,11 +52,11 @@ final class Ilha: ObservableObject {
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in
             Task { @MainActor in Ilha.shared.posicionar() }
         }
-        // o Pink mora na barra do topo: fica sempre lá (dá pra desligar nas Preferências),
-        // e aparece de qualquer jeito gravando ou perguntando de chamada
-        Prefs.shared.$mostrarIlha
-            .combineLatest(Gravador.shared.$gravando, $perguntaChamada)
-            .map { mostrar, gravando, pergunta in mostrar || gravando || pergunta }
+        // a ilha só aparece quando tem o que mostrar: gravando, transcrevendo ou montando a ata,
+        // o desfecho (3 s) e a pergunta de chamada. Parado, o Pink fica só no ícone da barra de menu.
+        Estado.shared.$fase
+            .combineLatest(Prefs.shared.$mostrarIlha, Gravador.shared.$gravando, $perguntaChamada)
+            .map { fase, mostrar, gravando, pergunta in pergunta || (mostrar && (gravando || fase != .parado)) }
             .removeDuplicates()
             .sink { [weak self] v in self?.mudar(v) }
             .store(in: &sacola)
@@ -169,9 +169,14 @@ struct IlhaVista: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
-                UnevenRoundedRectangle(bottomLeadingRadius: ilha.expandida ? 26 : 18, bottomTrailingRadius: ilha.expandida ? 26 : 18, style: .continuous)
-                    .fill(corFundo)
-                    .shadow(color: .black.opacity(ilha.aberta ? 0.35 : 0), radius: 10, y: 4)
+                if topo == 0 && !ilha.expandida {
+                    // sem notch: uma pílula dentro da barra de menu, sem ficar pendurada
+                    Capsule(style: .continuous).fill(corFundo).padding(.vertical, 2)
+                } else {
+                    UnevenRoundedRectangle(bottomLeadingRadius: ilha.expandida ? 26 : 18, bottomTrailingRadius: ilha.expandida ? 26 : 18, style: .continuous)
+                        .fill(corFundo)
+                        .shadow(color: .black.opacity(ilha.aberta ? 0.35 : 0), radius: 10, y: 4)
+                }
                 VStack(spacing: 0) {
                     Color.clear.frame(height: topo)
                     linhaPrincipal
@@ -234,7 +239,7 @@ struct IlhaVista: View {
     var linhaNormal: some View {
         HStack(spacing: 8) {
             PinkDesenho(fase: faseDoPink, animado: ilha.aberta)
-                .frame(width: 28, height: min(25, linha - 2))
+                .frame(width: topo > 0 ? 28 : 22, height: topo > 0 ? 25 : max(14, linha - 8))
             Text(textoIlha)
                 .font(.system(size: topo > 0 ? 12.5 : 11.5, weight: .medium, design: .rounded))
                 .foregroundStyle(.white)

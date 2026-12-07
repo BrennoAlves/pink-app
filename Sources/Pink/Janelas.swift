@@ -24,6 +24,10 @@ final class MenuBarra: NSObject, NSMenuDelegate {
         Pendencias.shared.$total
             .sink { [weak self] n in self?.redesenhar(n) }
             .store(in: &sacola)
+        // a gracinha do dia aparece passando o mouse no ícone
+        Ilha.shared.$frase
+            .sink { [weak self] f in self?.item.button?.toolTip = "Pink: " + f }
+            .store(in: &sacola)
     }
 
     private func redesenhar(_ n: Int?) {
@@ -39,6 +43,14 @@ final class MenuBarra: NSObject, NSMenuDelegate {
         menu.removeAllItems()
         let p = Pendencias.shared
         Permissoes.shared.atualizar()
+        Ilha.shared.gracinha()
+        let fala = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        fala.image = PinkImagem.barra()
+        fala.attributedTitle = NSAttributedString(string: Ilha.shared.frase,
+                                                  attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)])
+        fala.isEnabled = false
+        menu.addItem(fala)
+        menu.addItem(.separator())
         if Permissoes.shared.microfone != .liberado {
             menu.addItem(acao("Liberar o microfone...", #selector(liberarMicrofone)))
             if Permissoes.shared.microfone == .negado { menu.addItem(acao("Já liberei, reabrir o Pink", #selector(reabrir))) }
