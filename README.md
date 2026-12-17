@@ -1,56 +1,88 @@
 # Pink
 
-App nativo de Mac (Swift, macOS 14+) que conversa com o cérebro do Brenno, o cofre Obsidian em `~/memoria/Memória`.
-Especificação em `~/memoria/_fora-do-cofre/pink-app/ESPEC.md`.
+Um ratinho na barra de menu do Mac que grava reuniões, anota o que foi combinado e alimenta a memória dos meus agentes de IA.
 
-## Rodar
+![A ilha do Pink no topo da tela, com a frase "Esfregando as patinhas..."](.github/assets/ilha.png)
 
-```bash
-./build.sh            # compila, monta build/Pink.app, assina ad-hoc, instala em ~/Applications e abre
-./build.sh --sem-abrir
+*Ilustração. O Pink de verdade aparece em uma ilha no topo da tela enquanto trabalha.*
+
+## Por que existe
+
+Agente de IA trabalha bem quando sabe das coisas. Quem estava na reunião, o que ficou combinado, o que está atrasado. Eu guardo isso em um cofre de notas no Obsidian, que chamo de cérebro, e todos os meus agentes leem dali.
+
+O gargalo era eu. A conversa acabava, eu abria outra aba e o combinado sumia. O Pink existe para tirar isso da minha cabeça com o mínimo de atrito, e o nome vem daí. Se a memória é o Cérebro, o ajudante é o Pink.
+
+## O que ele faz
+
+- **Fica na barra de menu**, com o número de pendências que estão comigo.
+- **Grava reunião** em um gravador com cara de walkie-talkie. Dá para marcar momentos importantes e anotar durante a conversa.
+- **Transcreve e monta a ata**, com resumo, decisões e pendências, no formato de cada tipo de reunião (time, cliente, fornecedor, conversa um a um).
+- **Aceita nota de voz** por atalho, para quando escrever dá preguiça.
+- **Mostra as pendências** separadas entre o que é para hoje, o que é meu e o que está com outras pessoas.
+- **Fala igual a um capanga de vilão** enquanto trabalha. "Farejando o cofre...", "Consultando o conselho do mal...", "Mais um segredo no cofre."
+
+## A regra que importa
+
+Nada entra na memória sem revisão.
+
+```
+eu falo ──► a IA sugere ──► eu reviso ──► o Pink grava
+           (só leitura)    (marco o que vale)
 ```
 
-## Peças
+A IA lê o cofre, mas não escreve nele. Ela devolve sugestões de fatos e pendências, eu marco o que está certo e aperto o botão. Só então o app grava. Memória errada é pior do que memória vazia, porque no dia seguinte tem um agente cobrando uma promessa que ninguém fez.
 
-- Barra de menu com a silhueta do Pink e o número de pendências abertas.
-- Barra de comando em ⌥⇧P, 8 modos (⌘1 a ⌘8, tab troca).
-- Nota de voz segurando ⌥⇧V.
-- Ilha no topo da tela enquanto o Pink trabalha.
-- Modo mascote, preferências em ⌘,.
+Pelo mesmo motivo o Pink não manda mensagem para ninguém, só deixa rascunho copiado. E resolver uma pendência pede um segundo clique.
 
-## Regras
+## Ideias que valem a visita ao código
 
-- Nada grava no cérebro sem o botão "gravar selecionados" (ou o botão de um item). A IA roda com o MCP do cérebro só de leitura
-  (`--allowedTools` com abertas, buscar, ler_nota, quem, ligadas e as de escrita em `--disallowedTools`).
-- Nada é enviado pra ninguém, rascunho de cobrança só copia.
-- Resolver pendência pede segundo clique.
+**Sem IA própria.** O Pink não fala com API nenhuma. Ele chama o [Claude Code](https://claude.com/claude-code) que já está instalado e logado na máquina, em modo não interativo, e lê a resposta em fluxo. Veja `Sources/Pink/IA.swift`.
 
-## Módulos
+**Só leitura de verdade.** A chamada à IA lista as ferramentas de consulta ao cofre como permitidas e as de escrita como proibidas. A trava está na chamada, e funciona mesmo que o modelo resolva desobedecer o texto das instruções.
 
-- `Cerebro` é o único caminho de escrita no cofre (fatos, pendências, status e atas) e devolve `ResultadoGravacao`,
-  sem vazar os códigos de saída do `cerebro.py`. O processo entra pela costura `ExecutorCerebro`.
-- `Revisao` é a tela de revisão de um modo de captura. Cada modo (Anotar, Nota de voz, Colar, Reunião) tem a sua.
-- `Resposta` é dono do formato das citações pedido à IA (`[[Nome]]` e a linha FONTES) e da leitura dele.
-- `ConsultaIA` é a costura da IA: `ClaudeCLI` em produção, replay de stream-json nos testes, os dois pelo `LeitorStream`.
-- `PainelModelo` é o dono das operações: cancela a anterior e só a mais recente mexe na tela e na ilha.
-- `Estado` só publica a fase; ilha, menu e mascote observam.
+**Um caminho só de escrita.** Todo fato, pendência e ata passa por `Cerebro.swift`, sempre a partir de um botão apertado por uma pessoa.
 
-## Testes
+**Testes sem gastar IA.** Os testes usam respostas gravadas no lugar do modelo e um executor de mentira no lugar do cofre. Rodam em segundos e não dependem de rede. As costuras são `ConsultaIA`, `ExecutorCerebro` e `ServicoTranscricao`.
 
-```bash
-swift test
-```
+**Citação conferível.** Quando o Pink responde uma pergunta, ele aponta de quais notas tirou cada coisa. `Resposta.swift` cuida do formato pedido à IA e da leitura dele.
 
-## Links pink://
+**O desenho é código.** O ratinho é desenhado em SwiftUI a partir das formas de um SVG, para poder mexer cabeça, olho, rabo e patinhas. Veja `PinkDesenho.swift`.
 
-Qualquer página pode abrir um link `pink://`, então por padrão só valem `pink://abrir?modo=anotar` e `pink://pendencias`,
-que só abrem a barra. Os ganchos de teste ficam desligados e nenhum grava no cérebro:
+## Antes de tentar rodar
+
+Este é um app pessoal, publicado como referência. Ele foi feito em volta do meu fluxo e depende de peças que não estão aqui.
+
+- **macOS 14 ou mais novo** e as ferramentas de linha de comando do Xcode
+- **Claude Code** instalado e logado
+- **Um cofre de notas com os scripts do cérebro**, que leem e gravam fatos e pendências. Eles moram no meu cofre e não fazem parte deste repositório
+- **Um serviço de transcrição.** Eu uso um servidor próprio. A interface `ServicoTranscricao` existe para trocar por outro, como um Whisper local
+
+Os caminhos do cofre, do Claude e do Python se ajustam nas Preferências. Se você quer algo parecido para você, o caminho mais curto é ler `Cerebro.swift`, ver quais comandos ele espera e escrever os seus.
 
 ```bash
-defaults write br.com.f2r.pink ganchosDeTeste -bool true   # liga
-defaults delete br.com.f2r.pink ganchosDeTeste             # desliga
+./build.sh    # compila, monta o Pink.app, instala em ~/Applications e abre
+swift test    # roda os testes
 ```
 
-Com eles ligados: `abrir` aceita `texto`, `enviar=1` e `fixo=1`; `voz-arquivo` e `reuniao-arquivo` (só áudio dentro de
-`_fora-do-cofre/audios`); `rascunho?id=`; `ilha?expandir=1`; `tecla?codigo=48`; `foto?janela=painel|ilha&saida=nome.png`
-e `diagnostico`. Os dois últimos escrevem só em `$TMPDIR/pink-teste`.
+## Por dentro
+
+| Arquivo | Papel |
+| --- | --- |
+| `Cerebro.swift` | Leitura e escrita no cofre |
+| `IA.swift` | Chamada ao Claude Code e leitura da resposta em fluxo |
+| `Gravador.swift`, `GravadorJanela.swift` | Gravação de áudio e o walkie-talkie |
+| `Transcritor.swift` | Envio do áudio para transcrição, com progresso e retomada |
+| `Reunioes.swift`, `Revisao.swift` | Da gravação à ata revisada |
+| `Pendencias.swift` | A lista do que está comigo e com os outros |
+| `Ilha.swift`, `Estado.swift` | A ilha no topo da tela e as frases |
+| `Armazem.swift` | O que fica em disco entre uma abertura e outra |
+
+## Como foi feito
+
+Em Swift e SwiftUI, sem dependência externa. O código foi escrito por IA, comigo dirigindo e revisando. A história está em [brennoalves.com/projetos/pink](https://www.brennoalves.com/projetos/pink/).
+
+Os nomes de pessoas e empresas que aparecem nos testes são inventados.
+
+## Licença
+
+[MIT](LICENSE).
