@@ -110,7 +110,7 @@ enum Prompts {
     """
 
 
-    /// O transcritor não recebe lista de nomes, então quem lê a transcrição corrige a grafia.
+    /// A lista também vai pro transcritor como dicas, mas ele ainda pode errar: quem lê a transcrição corrige a grafia.
     static func grafia(_ nomes: String = Prefs.shared.dicionario) -> String {
         let n = nomes.trimmingCharacters(in: .whitespacesAndNewlines)
         return n.isEmpty ? "" : "A transcrição é automática e erra nomes próprios. Quando for claramente um destes, use esta grafia: \(n)."

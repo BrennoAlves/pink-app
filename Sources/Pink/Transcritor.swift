@@ -1,8 +1,22 @@
 import Foundation
 
-/// Quem transforma um pedaço curto de áudio em texto. Em produção é o transcritor da DataClix; nos testes, um de mentira.
+/// O que o transcritor devolve: o texto e os trechos com tempo, contados do começo do áudio.
+struct Transcrito: Equatable, Sendable {
+    var texto: String
+    var trechos: [Trecho]
+}
+
+/// Resposta a um envio ou a uma consulta: pronto, ou ainda andando no servidor.
+enum Envio: Equatable, Sendable {
+    case pronto(Transcrito)
+    /// `consulta` é o caminho da tarefa (/tarefas/<id>); `progresso` vai de 0 a 1.
+    case tarefa(consulta: String, progresso: Double)
+}
+
+/// Quem transforma a gravação em texto. Em produção é o transcritor da DataClix; nos testes, um de mentira.
 protocol ServicoTranscricao: Sendable {
-    func transcrever(_ arquivo: URL) async throws -> String
+    func enviar(_ arquivo: URL, dicas: String) async throws -> Envio
+    func consultar(_ consulta: String) async throws -> Envio
 }
 
 /// O transcritor da DataClix (whisper na GPU da empresa). Vai por HTTPS pela internet, não precisa de Tailscale neste Mac.
@@ -24,39 +38,54 @@ struct TranscritorDataClix: ServicoTranscricao {
         return TranscritorDataClix(base: raiz, chave: String(aut.dropFirst(7)).trimmingCharacters(in: .whitespaces))
     }
 
-    private struct Resposta: Decodable {
+    /// Resposta do POST /transcrever (200 pronto ou 202 tarefa) e do GET /tarefas/<id>.
+    struct Resposta: Decodable {
         var texto: String?
+        var trechos: [Trecho]?
         var estado: String?
         var consulta: String?
-        struct Feito: Decodable { var texto: String? }
+        var progresso: Double?
         var resultado: Feito?
+        var erro: String?
+        struct Feito: Decodable { var texto: String?; var trechos: [Trecho]? }
     }
     private struct Recusa: Decodable { var erro: String?; var mensagem: String? }
 
-    func transcrever(_ arquivo: URL) async throws -> String {
+    func enviar(_ arquivo: URL, dicas: String) async throws -> Envio {
         let fronteira = "pink-\(UUID().uuidString)"
-        var corpo = Data("--\(fronteira)\r\nContent-Disposition: form-data; name=\"arquivo\"; filename=\"\(arquivo.lastPathComponent)\"\r\nContent-Type: audio/mp4\r\n\r\n".utf8)
+        var corpo = Data()
+        if !dicas.isEmpty {
+            corpo.append(Data("--\(fronteira)\r\nContent-Disposition: form-data; name=\"dicas\"\r\n\r\n\(dicas)\r\n".utf8))
+        }
+        corpo.append(Data("--\(fronteira)\r\nContent-Disposition: form-data; name=\"arquivo\"; filename=\"\(arquivo.lastPathComponent)\"\r\nContent-Type: audio/mp4\r\n\r\n".utf8))
         corpo.append(try Data(contentsOf: arquivo))
         corpo.append(Data("\r\n--\(fronteira)--\r\n".utf8))
-        var p = pedido("transcrever")
+        // subir uma reunião de 3 h (uns 45 MB) numa internet ruim leva minutos
+        var p = pedido("transcrever", espera: 900)
         p.httpMethod = "POST"
         p.setValue("multipart/form-data; boundary=\(fronteira)", forHTTPHeaderField: "Content-Type")
         p.httpBody = corpo
-        var r = try await mandar(p)
-        if let t = r.texto { return t }
-        // fila cheia de gente: vira tarefa, e a gente pergunta até ficar pronta
-        guard let consulta = r.consulta else { throw Transcricao.Erro.falhou("O transcritor respondeu de um jeito que eu não entendi.") }
-        for _ in 0..<300 {
-            try await Task.sleep(for: .seconds(3))
-            r = try await mandar(pedido(consulta))
-            if r.estado == "concluida" { return r.resultado?.texto ?? "" }
-            if r.estado == "falhou" { throw Transcricao.Erro.falhou("O transcritor não conseguiu ler um pedaço do áudio.") }
-        }
-        throw Transcricao.Erro.ocupado
+        let r = try await mandar(p)
+        if let t = r.texto { return .pronto(Transcrito(texto: t, trechos: r.trechos ?? [])) }
+        guard let c = r.consulta else { throw Transcricao.Erro.falhou("O transcritor respondeu de um jeito que eu não entendi.") }
+        return .tarefa(consulta: c, progresso: r.progresso ?? 0)
     }
 
-    private func pedido(_ caminho: String) -> URLRequest {
-        var p = URLRequest(url: base.appendingPathComponent(caminho.trimmingCharacters(in: CharacterSet(charactersIn: "/"))), timeoutInterval: 180)
+    func consultar(_ consulta: String) async throws -> Envio {
+        try TranscritorDataClix.ler(try await mandar(pedido(consulta, espera: 60)), consulta: consulta)
+    }
+
+    /// O que uma consulta de tarefa quer dizer.
+    static func ler(_ r: Resposta, consulta: String) throws -> Envio {
+        switch r.estado {
+        case "concluida": return .pronto(Transcrito(texto: r.resultado?.texto ?? "", trechos: r.resultado?.trechos ?? []))
+        case "falhou": throw Transcricao.Erro.falhou("O transcritor não conseguiu ler esse áudio. \(r.erro ?? "")".trimmingCharacters(in: .whitespaces))
+        default: return .tarefa(consulta: consulta, progresso: r.progresso ?? 0)
+        }
+    }
+
+    private func pedido(_ caminho: String, espera: TimeInterval) -> URLRequest {
+        var p = URLRequest(url: base.appendingPathComponent(caminho.trimmingCharacters(in: CharacterSet(charactersIn: "/"))), timeoutInterval: espera)
         p.setValue("Bearer \(chave)", forHTTPHeaderField: "Authorization")
         return p
     }
@@ -73,6 +102,8 @@ struct TranscritorDataClix: ServicoTranscricao {
     static func erro(_ codigo: Int, _ mensagem: String?) -> Transcricao.Erro {
         switch codigo {
         case 401, 403: return .chaveRecusada
+        // a tarefa some quando o servidor reinicia ou 1 h depois de pronta
+        case 404, 410: return .tarefaPerdida
         case 429, 503, 504: return .ocupado
         case 500..<600: return .semConexao
         default: return .falhou("O transcritor recusou o áudio. \(mensagem ?? "Código \(codigo).")")
@@ -80,19 +111,21 @@ struct TranscritorDataClix: ServicoTranscricao {
     }
 }
 
-/// Corta a gravação em pedaços de até 1 minuto (no silêncio, pra não partir palavra), manda um por um e junta tudo.
-/// Os pedaços prontos ficam em .trabalho/<base>: pausar, fechar o Pink ou cair a rede continua de onde parou.
-/// O transcritor não devolve o tempo de cada frase nem aceita mais de 30 min; os pedaços resolvem os dois.
+/// Manda a gravação inteira de uma vez (o servidor aceita até 3 h, pula o silêncio e devolve o tempo de cada trecho)
+/// e acompanha a tarefa até ficar pronta. Em .trabalho/<base> ficam o áudio enviado e o endereço da tarefa:
+/// pausar, fechar o Pink ou cair a rede volta a consultar a mesma tarefa, e se o servidor a esqueceu, manda de novo.
 enum Transcricao {
     enum Erro: LocalizedError, Equatable {
-        case semFFmpeg, semChave, chaveRecusada, semConexao, ocupado, pausada, falhou(String)
+        case semFFmpeg, semChave, chaveRecusada, semConexao, ocupado, parado, tarefaPerdida, pausada, falhou(String)
         var errorDescription: String? {
             switch self {
             case .semFFmpeg: return "Falta o ffmpeg. Rode no Terminal brew install ffmpeg"
             case .semChave: return "Não achei a chave do transcritor. Ela fica no servidor MCP transcritor do Claude Code."
             case .chaveRecusada: return "O transcritor recusou a chave. Confere a chave do servidor transcritor no Claude Code."
-            case .semConexao: return "Não alcancei o transcritor. Confere a sua internet. Se ela estiver boa, o servidor da DataClix pode estar fora do ar. O que já foi transcrito ficou guardado."
-            case .ocupado: return "O transcritor está ocupado demais agora. Tenta de novo daqui a pouco. O que já foi transcrito ficou guardado."
+            case .semConexao: return "Não alcancei o transcritor. Confere a sua internet. Se ela estiver boa, o servidor da DataClix pode estar fora do ar. Quando voltar, eu continuo de onde parou."
+            case .ocupado: return "O transcritor está ocupado demais agora. Tenta de novo daqui a pouco."
+            case .parado: return "O transcritor parou de andar nessa gravação. Tenta de novo daqui a pouco: eu continuo o mesmo pedido."
+            case .tarefaPerdida: return "O transcritor perdeu esse pedido. Vou mandar de novo."
             case .pausada: return "Transcrição pausada. Continua de onde parou."
             case .falhou(let m): return m
             }
@@ -100,48 +133,19 @@ enum Transcricao {
         var passageiro: Bool { self == .semConexao || self == .ocupado }
     }
 
-    static let maximo = 60.0, minimo = 30.0
-    /// Pico abaixo disso é pedaço mudo: nem manda (o modelo inventa frase em cima de silêncio).
-    static let mudo = -45.0
-
-    /// Onde cortar: no meio do silêncio mais longo entre 30 e 60 s do pedaço; sem silêncio, nos 60 s.
-    static func cortes(total: Double, silencios: [ClosedRange<Double>]) -> [[Double]] {
-        var saida: [[Double]] = []
-        var ini = 0.0
-        while total - ini > maximo {
-            let janela = (ini + minimo)...(ini + maximo)
-            let melhor = silencios.compactMap { s -> (meio: Double, dura: Double)? in
-                let meio = (s.lowerBound + s.upperBound) / 2
-                return janela.contains(meio) ? (meio, s.upperBound - s.lowerBound) : nil
-            }.max { $0.dura < $1.dura }
-            let fim = melhor?.meio ?? janela.upperBound
-            saida.append([ini, fim])
-            ini = fim
-        }
-        if total > ini { saida.append([ini, total]) }
-        return saida
-    }
-
-    /// Linhas "silence_start: 12.3" e "silence_end: 13.1 | ..." do silencedetect.
-    static func lerSilencios(_ log: String) -> [ClosedRange<Double>] {
-        var saida: [ClosedRange<Double>] = []
-        var ini: Double?
-        for l in log.split(whereSeparator: \.isNewline) {
-            if let v = numero(l, depois: "silence_start: ") { ini = max(0, v) }
-            else if let v = numero(l, depois: "silence_end: "), let i = ini, v > i { saida.append(i...v); ini = nil }
-        }
-        return saida
-    }
-
-    static func numero(_ l: Substring, depois marca: String) -> Double? {
-        guard let r = l.range(of: marca) else { return nil }
-        return Double(l[r.upperBound...].prefix { !$0.isWhitespace })
+    /// O servidor aceita até 500 caracteres de dicas: corta na última vírgula que couber.
+    static func dicas(_ nomes: String) -> String {
+        let n = nomes.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard n.count > 500 else { return n }
+        let corte = String(n.prefix(500))
+        return corte.lastIndex(of: ",").map { String(corte[..<$0]) } ?? corte
     }
 
     /// Transcreve e grava <base>.txt e <base>.trechos.json do lado do áudio.
-    static func transcrever(_ audio: URL, servico: ServicoTranscricao? = nil,
-                            esperas: [Double] = [2, 5, 15, 30]) async throws -> String {
-        guard let ffmpeg = Shell.which("ffmpeg"), let ffprobe = Shell.which("ffprobe") else { throw Erro.semFFmpeg }
+    /// `intervalo`: segundos entre consultas. `parado`: quanto tempo sem o progresso andar antes de desistir.
+    static func transcrever(_ audio: URL, servico: ServicoTranscricao? = nil, dicas nomes: String = Prefs.shared.dicionario,
+                            esperas: [Double] = [2, 5, 15, 30], intervalo: Double = 3, parado: Double = 600) async throws -> String {
+        guard let ffmpeg = Shell.which("ffmpeg") else { throw Erro.semFFmpeg }
         let servico = try servico ?? TranscritorDataClix.doClaudeCode()
         let fm = FileManager.default
         let semExt = audio.deletingPathExtension()
@@ -149,50 +153,65 @@ enum Transcricao {
         let trabalho = audio.deletingLastPathComponent().appendingPathComponent(".trabalho/\(base)")
         let progresso = semExt.appendingPathExtension("progresso")
         let pausar = trabalho.appendingPathComponent("pausar")
+        let arqTarefa = trabalho.appendingPathComponent("tarefa.txt")
+        let envio = trabalho.appendingPathComponent("envio.m4a")
         try fm.createDirectory(at: trabalho, withIntermediateDirectories: true)
         try? fm.removeItem(at: pausar)
 
-        // 1. onde cortar (uma vez só: retomar usa os mesmos cortes)
-        let arqCortes = trabalho.appendingPathComponent("cortes.json")
-        var partes = (try? JSONDecoder().decode([[Double]].self, from: Data(contentsOf: arqCortes))) ?? []
-        if partes.isEmpty {
-            let d = await Shell.rodar(ffprobe, ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", audio.path])
-            guard let total = Double(d.out.trimmingCharacters(in: .whitespacesAndNewlines)), total > 0 else {
-                throw Erro.falhou("Não consegui abrir esse áudio.")
+        func andou(_ a: Andamento) { try? JSONEncoder().encode(a).write(to: progresso, options: .atomic) }
+        func mandar() async throws -> Envio {
+            // mono 16 kHz, que é o que o modelo usa: 3 h viram uns 45 MB e sobem rápido
+            if !fm.fileExists(atPath: envio.path) {
+                let parcial = trabalho.appendingPathComponent("envio-parcial.m4a")
+                let c = await Shell.rodar(ffmpeg, ["-y", "-hide_banner", "-nostats", "-i", audio.path,
+                                                   "-ac", "1", "-ar", "16000", "-c:a", "aac", "-b:a", "32k", parcial.path])
+                guard c.ok else { throw Erro.falhou("Não consegui preparar o áudio. \(c.err.suffix(160))") }
+                try fm.moveItem(at: parcial, to: envio)
             }
-            let s = await Shell.rodar(ffmpeg, ["-hide_banner", "-nostats", "-i", audio.path, "-af", "silencedetect=noise=-32dB:d=0.35", "-f", "null", "-"])
-            partes = cortes(total: total, silencios: lerSilencios(s.err))
-            try JSONEncoder().encode(partes).write(to: arqCortes, options: .atomic)
-        }
-        let total = partes.last?.last ?? 1
-        func pronto(_ i: Int) -> URL { trabalho.appendingPathComponent(String(format: "pedaco-%04d.json", i)) }
-
-        // 2. pedaço por pedaço
-        let comeco = Date()
-        var feitoAgora = 0.0
-        for (i, p) in partes.enumerated() where !fm.fileExists(atPath: pronto(i).path) {
-            let velocidade = feitoAgora > 0 ? feitoAgora / max(Date().timeIntervalSince(comeco), 0.1) : nil
-            let falta = partes.indices.filter { !fm.fileExists(atPath: pronto($0).path) }.reduce(0) { $0 + partes[$1][1] - partes[$1][0] }
-            let a = Andamento(fracao: 1 - falta / total, bloco: i + 1, blocos: partes.count, feitos: i, velocidade: velocidade,
-                              faltaSeg: velocidade.map { falta / $0 })
-            try? JSONEncoder().encode(a).write(to: progresso, options: .atomic)
             if fm.fileExists(atPath: pausar.path) { throw Erro.pausada }
-
-            let corte = trabalho.appendingPathComponent(String(format: "pedaco-%04d.m4a", i))
-            let c = await Shell.rodar(ffmpeg, ["-y", "-hide_banner", "-nostats", "-ss", String(p[0]), "-t", String(p[1] - p[0]), "-i", audio.path,
-                                               "-af", "volumedetect", "-ac", "1", "-ar", "16000", "-c:a", "aac", "-b:a", "64k", corte.path])
-            defer { try? fm.removeItem(at: corte) }
-            guard c.ok else { throw Erro.falhou("Não consegui cortar o áudio. \(c.err.suffix(160))") }
-            let pico = c.err.split(whereSeparator: \.isNewline).compactMap { numero($0, depois: "max_volume: ") }.first ?? 0
-            let texto = pico < mudo ? "" : try await insistir(esperas) { try await servico.transcrever(corte) }
-            let t = Trecho(inicio: p[0], fim: p[1], texto: texto.trimmingCharacters(in: .whitespacesAndNewlines))
-            try JSONEncoder().encode(t).write(to: pronto(i), options: .atomic)
-            feitoAgora += p[1] - p[0]
+            let e = try await insistir(esperas) { try await servico.enviar(envio, dicas: dicas(nomes)) }
+            if case .tarefa(let c, _) = e { try Data(c.utf8).write(to: arqTarefa, options: .atomic) }
+            return e
         }
 
-        // 3. junta e limpa
-        let trechos = try partes.indices.map { try JSONDecoder().decode(Trecho.self, from: Data(contentsOf: pronto($0))) }.filter { !$0.texto.isEmpty }
-        let texto = trechos.map(\.texto).joined(separator: " ")
+        andou(Andamento(fracao: 0))
+        var estado: Envio
+        if let c = try? String(contentsOf: arqTarefa, encoding: .utf8), !c.isEmpty {
+            estado = .tarefa(consulta: c, progresso: 0)
+        } else {
+            estado = try await mandar()
+        }
+
+        // acompanha a tarefa; o servidor intercala os pedidos, então uma reunião longa só demora, não trava
+        var reenvios = 0
+        var ultimo = (progresso: -1.0, quando: Date())
+        var inicio: (progresso: Double, quando: Date)?
+        while case .tarefa(let consulta, let p) = estado {
+            if p > ultimo.progresso { ultimo = (p, Date()) }
+            if inicio == nil, p > 0 { inicio = (p, Date()) }
+            let falta = inicio.flatMap { i -> Double? in
+                let ritmo = (p - i.progresso) / max(Date().timeIntervalSince(i.quando), 0.1)
+                return ritmo > 0 ? (1 - p) / ritmo : nil
+            }
+            andou(Andamento(fracao: p, faltaSeg: falta))
+            if fm.fileExists(atPath: pausar.path) { throw Erro.pausada }
+            if Date().timeIntervalSince(ultimo.quando) > parado { throw Erro.parado }
+            try await Task.sleep(for: .seconds(intervalo))
+            do {
+                estado = try await insistir(esperas) { try await servico.consultar(consulta) }
+            } catch Erro.tarefaPerdida where reenvios < 2 {
+                reenvios += 1
+                try? fm.removeItem(at: arqTarefa)
+                ultimo = (-1, Date()); inicio = nil
+                estado = try await mandar()
+            }
+        }
+        guard case .pronto(let feito) = estado else { throw Erro.falhou("O transcritor respondeu de um jeito que eu não entendi.") }
+
+        // grava e limpa
+        let trechos = feito.trechos.map { Trecho(inicio: $0.inicio, fim: $0.fim, texto: $0.texto.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            .filter { !$0.texto.isEmpty }
+        let texto = feito.texto.trimmingCharacters(in: .whitespacesAndNewlines)
         try JSONEncoder().encode(trechos).write(to: semExt.appendingPathExtension("trechos.json"), options: .atomic)
         try Data(texto.utf8).write(to: semExt.appendingPathExtension("txt"), options: .atomic)
         try? fm.removeItem(at: trabalho)
@@ -201,7 +220,7 @@ enum Transcricao {
     }
 
     /// Rede piscou ou fila cheia: espera um pouco mais a cada vez antes de desistir.
-    private static func insistir(_ esperas: [Double], _ f: () async throws -> String) async throws -> String {
+    private static func insistir<T>(_ esperas: [Double], _ f: () async throws -> T) async throws -> T {
         for e in esperas {
             do { return try await f() } catch let x as Erro where x.passageiro { try await Task.sleep(for: .seconds(e)) }
         }

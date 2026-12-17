@@ -158,7 +158,7 @@ struct PreferenciasVista: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Nomes que eu erro (separados por vírgula)")
                     TextEditor(text: $p.dicionario).font(.system(size: 12)).frame(height: 60)
-                    Text("Quem monta a ata corrige a grafia por essa lista. Corrigiu um nome na ata? Põe aqui.").font(.caption).foregroundStyle(.secondary)
+                    Text("Vai pro transcritor, que acerta mais a grafia, e pra quem monta a ata. Até 500 letras. Corrigiu um nome na ata? Põe aqui.").font(.caption).foregroundStyle(.secondary)
                 }
                 Picker("Modelo da ata", selection: $p.modeloIA) {
                     Text("Haiku (mais barato)").tag("haiku")
