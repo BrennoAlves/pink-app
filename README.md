@@ -85,4 +85,6 @@ Os nomes de pessoas e empresas que aparecem nos testes são inventados.
 
 ## Licença
 
-[MIT](LICENSE).
+[PolyForm Noncommercial 1.0.0](LICENSE.md). Você pode ler, rodar, estudar e adaptar para uso não comercial. Uso comercial não é permitido sem autorização.
+
+Required Notice: Copyright (c) 2026 Brenno Alves (https://www.brennoalves.com)
