@@ -152,13 +152,13 @@ struct PreferenciasVista: View {
                 }
             }
             Section("Transcrição e ata") {
-                Picker("Modelo do Whisper", selection: $p.whisper) {
-                    ForEach(["tiny", "base", "small", "medium"], id: \.self) { Text($0).tag($0) }
-                }
+                LabeledContent("Transcrição") { Text("Transcritor da DataClix").foregroundStyle(.secondary) }
+                Text("O áudio vai pra GPU da empresa pela Tailscale, que precisa estar ligada. A chave é a do servidor transcritor do Claude Code.")
+                    .font(.caption).foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Nomes que eu erro (separados por vírgula)")
                     TextEditor(text: $p.dicionario).font(.system(size: 12)).frame(height: 60)
-                    Text("Ajuda a acertar Joana, Torre A 505, Horizonte... Corrigiu um nome na ata? Põe aqui.").font(.caption).foregroundStyle(.secondary)
+                    Text("Quem monta a ata corrige a grafia por essa lista. Corrigiu um nome na ata? Põe aqui.").font(.caption).foregroundStyle(.secondary)
                 }
                 Picker("Modelo da ata", selection: $p.modeloIA) {
                     Text("Haiku (mais barato)").tag("haiku")

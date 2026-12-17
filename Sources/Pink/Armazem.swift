@@ -224,10 +224,10 @@ struct Gravacao: Codable, Identifiable, Equatable {
         return df.date(from: p.prefix(5).joined(separator: "-"))
     }
 
-    /// Trechos com tempo (o transcrever.py grava <base>.trechos.json).
+    /// Trechos com tempo (a Transcricao grava <base>.trechos.json).
     func lerTrechos() -> [Trecho] { Armazem.ler([Trecho].self, trechos) ?? [] }
 
-    /// Andamento da transcrição (o transcrever.py escreve <base>.progresso enquanto roda e quando pausa).
+    /// Andamento da transcrição (a Transcricao escreve <base>.progresso enquanto roda e quando pausa).
     var andamento: Andamento? {
         guard let d = try? Data(contentsOf: Gravacao.pasta.appendingPathComponent("\(base).progresso")) else { return nil }
         if let a = try? JSONDecoder().decode(Andamento.self, from: d) { return a }
@@ -239,7 +239,7 @@ struct Gravacao: Codable, Identifiable, Equatable {
     var trabalho: URL { Gravacao.pasta.appendingPathComponent(".trabalho/\(base)") }
 }
 
-/// O que o transcrever.py conta enquanto trabalha.
+/// O que a Transcricao conta enquanto trabalha.
 struct Andamento: Codable, Equatable {
     var fracao: Double
     var bloco: Int?

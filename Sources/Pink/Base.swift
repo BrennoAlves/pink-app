@@ -77,7 +77,6 @@ final class Prefs: ObservableObject {
     @Published var claude: String { didSet { d.set(claude, forKey: "claude") } }
     @Published var python: String { didSet { d.set(python, forKey: "python") } }
     @Published var mostrarIlha: Bool { didSet { d.set(mostrarIlha, forKey: "mostrarIlha") } }
-    @Published var whisper: String { didSet { d.set(whisper, forKey: "whisper") } }
     /// Abre a janela do Pink (era o atalho da barra rápida, mesma chave).
     @Published var atalhoJanela: Atalho { didSet { salvar(atalhoJanela, "atalhoBarra"); NotificationCenter.default.post(name: .atalhosMudaram, object: nil) } }
     /// Começa a gravar uma reunião; gravando, abre o gravador.
@@ -88,7 +87,7 @@ final class Prefs: ObservableObject {
     @Published var dock: Bool { didSet { d.set(dock, forKey: "dock") } }
     /// Cor do walkie-talkie: rosa, preto ou creme.
     @Published var corRadio: String { didSet { d.set(corRadio, forKey: "corRadio") } }
-    /// Nomes que o whisper erra, separados por vírgula (Joana, Torre A 505, Horizonte...).
+    /// Nomes que a transcrição erra, separados por vírgula (Joana, Torre A 505, Horizonte...).
     @Published var dicionario: String { didSet { d.set(dicionario, forKey: "dicionario") } }
     /// Perguntar se grava quando o Meet, Teams ou Zoom liga o microfone.
     @Published var perguntarChamada: Bool { didSet { d.set(perguntarChamada, forKey: "perguntarChamada") } }
@@ -101,7 +100,6 @@ final class Prefs: ObservableObject {
         claude = d.string(forKey: "claude") ?? Prefs.acharClaude()
         python = d.string(forKey: "python") ?? Prefs.acharPython()
         mostrarIlha = d.object(forKey: "mostrarIlha") as? Bool ?? true
-        whisper = d.string(forKey: "whisper") ?? "small"
         atalhoJanela = Prefs.ler(d, "atalhoBarra") ?? .janela
         atalhoGravar = Prefs.ler(d, "atalhoGravar") ?? .gravar
         atalhoVoz = Prefs.ler(d, "atalhoVoz") ?? .voz

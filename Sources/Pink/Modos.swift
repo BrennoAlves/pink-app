@@ -110,9 +110,16 @@ enum Prompts {
     """
 
 
+    /// O transcritor não recebe lista de nomes, então quem lê a transcrição corrige a grafia.
+    static func grafia(_ nomes: String = Prefs.shared.dicionario) -> String {
+        let n = nomes.trimmingCharacters(in: .whitespacesAndNewlines)
+        return n.isEmpty ? "" : "A transcrição é automática e erra nomes próprios. Quando for claramente um destes, use esta grafia: \(n)."
+    }
+
     static func anotar(_ t: String) -> String {
         """
         Transforme a anotação do Brenno em itens pro cérebro.
+        \(grafia())
         \(formatoItens)
 
         Anotação
@@ -130,6 +137,7 @@ enum Prompts {
         Monte a ata desta reunião gravada pelo Brenno\(titulo.isEmpty ? "" : ", título dado por ele \(titulo)").
         Tipo de reunião \(modelo). Foque em \(foco).
         \(marcas.isEmpty ? "" : "O Brenno marcou estes momentos como importantes (tempo da gravação): \(alfinetes). Dê peso a eles.")
+        \(grafia())
         Ache as pessoas no cérebro com quem e use os nomes exatos.
         Formato {"titulo":"curto","participantes":["Nome"],"resumo":"3 a 5 frases","decisoes":["..."],"itens":[...]}
         Os itens seguem estas regras

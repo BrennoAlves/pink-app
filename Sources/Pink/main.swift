@@ -255,6 +255,16 @@ if let i = args.firstIndex(of: "--icone"), i + 1 < args.count {
     exit(0)
 }
 
+if let i = args.firstIndex(of: "--transcrever"), i + 1 < args.count {
+    // confere o transcritor pelo Terminal, sem abrir o app: Pink --transcrever <cópia do áudio>
+    let audio = URL(fileURLWithPath: args[i + 1])
+    Task.detached {
+        do { print(try await Transcricao.transcrever(audio)); exit(0) }
+        catch { FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8)); exit(1) }
+    }
+    dispatchMain()
+}
+
 let app = NSApplication.shared
 let delegado = MainActor.assumeIsolated { AppDelegate() }
 app.delegate = delegado
