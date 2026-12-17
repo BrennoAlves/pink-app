@@ -153,7 +153,7 @@ struct PreferenciasVista: View {
             }
             Section("Transcrição e ata") {
                 LabeledContent("Transcrição") { Text("Transcritor da DataClix").foregroundStyle(.secondary) }
-                Text("O áudio vai pra GPU da empresa pela Tailscale, que precisa estar ligada. A chave é a do servidor transcritor do Claude Code.")
+                Text("O áudio vai pra GPU da empresa pela internet. A chave é a do servidor transcritor do Claude Code.")
                     .font(.caption).foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Nomes que eu erro (separados por vírgula)")

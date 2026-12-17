@@ -5,7 +5,7 @@ protocol ServicoTranscricao: Sendable {
     func transcrever(_ arquivo: URL) async throws -> String
 }
 
-/// O transcritor da DataClix (whisper na GPU da empresa, pela Tailscale). Nada sai pra fora da rede da empresa.
+/// O transcritor da DataClix (whisper na GPU da empresa). Vai por HTTPS pela internet, não precisa de Tailscale neste Mac.
 struct TranscritorDataClix: ServicoTranscricao {
     let base: URL
     let chave: String
@@ -91,7 +91,7 @@ enum Transcricao {
             case .semFFmpeg: return "Falta o ffmpeg. Rode no Terminal brew install ffmpeg"
             case .semChave: return "Não achei a chave do transcritor. Ela fica no servidor MCP transcritor do Claude Code."
             case .chaveRecusada: return "O transcritor recusou a chave. Confere a chave do servidor transcritor no Claude Code."
-            case .semConexao: return "Não alcancei o transcritor. Confere se a Tailscale está ligada e tenta de novo. O que já foi transcrito ficou guardado."
+            case .semConexao: return "Não alcancei o transcritor. Confere a sua internet. Se ela estiver boa, o servidor da DataClix pode estar fora do ar. O que já foi transcrito ficou guardado."
             case .ocupado: return "O transcritor está ocupado demais agora. Tenta de novo daqui a pouco. O que já foi transcrito ficou guardado."
             case .pausada: return "Transcrição pausada. Continua de onde parou."
             case .falhou(let m): return m
